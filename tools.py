@@ -120,89 +120,114 @@ def dispatch_tool(name, inputs):
         return f"Error: unknown tool '{name}'"
 
         
+# OpenAI-wire tool schema. DeepSeek speaks the OpenAI protocol, so the tool
+# definitions move from Anthropic's shape to OpenAI's:
+#
+#   Anthropic: {"name", "description", "input_schema"}
+#   OpenAI:    {"type": "function",
+#               "function": {"name", "description", "parameters"}}
+#
+# Same JSON Schema body -- one level deeper, and the key is "parameters".
 TOOLS = [
     {
-        "name": "list_files",
-        "description": "Lists all files in a directory recursively. Use this first to understand the repo structure before reading any files.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "The directory path to list files from"
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "Lists all files in a directory recursively. Use this first to understand the repo structure before reading any files.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The directory path to list files from"
+                    },
+                    "extensions": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional list of file extensions to filter by e.g. ['.py', '.js']. If omitted returns all files."
+                    }
                 },
-                "extensions": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Optional list of file extensions to filter by e.g. ['.py', '.js']. If omitted returns all files."
-                }
-            },
-            "required": ["path"]
+                "required": ["path"]
+            }
         }
     },
     {
-        "name": "read_file",
-        "description": "Reads a file and returns its contents with line numbers. Use to inspect specific files after identifying them with list_files.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "file_path": {
-                    "type": "string",
-                    "description": "The full path to the file to read"
-                }
-            },
-            "required": ["file_path"]
-        }
-    },
-    {
-        "name": "search_pattern",
-        "description": "Searches for a regex pattern across all files in a directory. Use to find specific functions, variables, or suspicious patterns across the whole codebase.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "Regex pattern to search for"
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Reads a file and returns its contents with line numbers. Use to inspect specific files after identifying them with list_files.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "The full path to the file to read"
+                    }
                 },
-                "path": {
-                    "type": "string",
-                    "description": "Directory to search in"
+                "required": ["file_path"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_pattern",
+            "description": "Searches for a regex pattern across all files in a directory. Use to find specific functions, variables, or suspicious patterns across the whole codebase.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": "Regex pattern to search for"
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Directory to search in"
+                    },
+                    "extensions": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional file extension filter"
+                    }
                 },
-                "extensions": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Optional file extension filter"
-                }
-            },
-            "required": ["pattern", "path"]
+                "required": ["pattern", "path"]
+            }
         }
     },
     {
-        "name": "run_file",
-        "description": "Executes a Python file and returns stdout, stderr, and exit code. Use to verify if code actually runs without errors.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "file_path": {
-                    "type": "string",
-                    "description": "Path to the Python file to execute"
-                }
-            },
-            "required": ["file_path"]
+        "type": "function",
+        "function": {
+            "name": "run_file",
+            "description": "Executes a Python file and returns stdout, stderr, and exit code. Use to verify if code actually runs without errors.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Path to the Python file to execute"
+                    }
+                },
+                "required": ["file_path"]
+            }
         }
     },
     {
-        "name": "run_tests",
-        "description": "Runs the test suite for a project using pytest. Use to check if existing tests pass before and after reviewing changes.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "file_path": {
-                    "type": "string",
-                    "description": "Path to the project root to run tests from"
-                }
-            },
-            "required": ["file_path"]
+        "type": "function",
+        "function": {
+            "name": "run_tests",
+            "description": "Runs the test suite for a project using pytest. Use to check if existing tests pass before and after reviewing changes.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Path to the project root to run tests from"
+                    }
+                },
+                "required": ["file_path"]
+            }
         }
     }
 ]
+
+TOOL_NAMES = [t["function"]["name"] for t in TOOLS]
