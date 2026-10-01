@@ -108,6 +108,10 @@ class WarmPool:
             out, err = p.communicate()
             return Result(_txt(out), _txt(err), None, True, item.name)
 
+    def ready_count(self) -> int:
+        """Containers parked right now (approximate; for benchmarks)."""
+        return self._ready.qsize()
+
     def close(self) -> None:
         with self._lock:
             self._closed = True
