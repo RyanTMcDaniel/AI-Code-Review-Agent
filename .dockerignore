@@ -1,0 +1,3 @@
+# Build context is the repo root; the sandbox image needs none of it.
+# Above all, .env must never reach the daemon.
+*
