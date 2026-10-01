@@ -63,10 +63,6 @@ def main():
                 ys = [pct(data[(c, g, s)], q) for s in sizes]
                 ax.plot(x, ys, color=color, linewidth=2, marker="o",
                         markersize=6, label=f"p{q}")
-                if i == 0 and j == len(gaps) - 1:
-                    ax.annotate(f"p{q}", (x[-1], ys[-1]), xytext=(8, 0),
-                                textcoords="offset points", va="center",
-                                color=INK, fontsize=9)
             ax.set_title(f"{c} client{'s' if c > 1 else ''}, "
                          f"{'back-to-back' if g == 0 else f'{g} s gap'}",
                          color=INK, fontsize=10)
