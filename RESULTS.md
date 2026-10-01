@@ -301,9 +301,17 @@ tool calls are separated by LLM round trips of seconds, which is the
 win is about 0.17 s per sandboxed call, though, against a 216.3 s median
 review (re-measurement above). Even at 20 sandboxed calls per review, that
 would be ~3 s, under 2%. **That is an estimate from the tables above, not a
-measured end-to-end number.** The pool is not wired into `tools.py` yet. Its
-real consumer is Phase 4, where N workers share one daemon and row 3 and
-row 4 are the relevant ones.
+measured end-to-end number.** The bigger payoff is Phase 4, where N workers
+share one daemon and row 3 and row 4 are the relevant ones.
+
+**Wired in after this measurement:** `tools.py` now routes `run_file` and
+`run_tests` through a pool of 1 per review (`SANDBOX_POOL_SIZE`, `0` = cold),
+and `run_agent` closes it in a `finally`. The containment test for the
+agent's tool path runs both ways, and it also asserts that no sandbox
+container is still running after the review closes its pool. A mutant
+`close_sandbox()` that skips closing fails it. The end-to-end effect on review
+latency has **not** been measured. It would take a full API-cost re-run of the
+harness to measure it.
 
 ### Caveats
 

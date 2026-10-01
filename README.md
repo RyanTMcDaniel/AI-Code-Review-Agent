@@ -16,6 +16,10 @@ python main.py --repo /path/to/repo
 `run_file` and `run_tests` refuse to execute anything if Docker is not
 available. They never fall back to the host.
 
+Each review keeps one sandbox container pre-started (a warm pool, see
+`sandbox/pool.py`). Every container still runs a single command and is
+destroyed. Set `SANDBOX_POOL_SIZE=0` to start every call cold.
+
 ## Test
 
 ```bash
