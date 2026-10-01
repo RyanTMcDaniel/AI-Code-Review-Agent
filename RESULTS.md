@@ -227,3 +227,107 @@ more tokens. The baseline was cheap only because it died early.
   variance between repeats. n=3 supports medians, not tail claims.
 - Baseline totals here exclude jinja (not re-run), so they differ from the
   Phase 0 section's 26.1M total.
+
+---
+
+## Phase 3: Warm container pool
+
+**Date:** 2026-10-01 · **Measured at:** `60d453a` (clean tree,
+`agent_dirty=False` on every row) · **Data:** `benchmarks/pool_latency.csv`
+· **Plot:** `benchmarks/pool_latency.png` (`benchmarks/plot_pool.py`)
+
+### Design
+
+`sandbox/pool.py`. Containers are started ahead of need with the same
+`docker_argv` flags as cold ones plus `-i`, and parked: a small launcher
+prints a ready line, then blocks reading stdin. A call takes a parked
+container, writes `{"argv", "cwd"}` to its stdin, and the launcher `exec()`s
+into the command. When the command exits, `--rm` removes the container, and a
+replacement starts in the background. **No container runs two commands**
+(rule 7). The pool only moves container *startup* off the critical path. It
+does not recycle containers.
+
+Consequences of the design:
+- The repo is bind-mounted at container start, so one pool serves one repo
+  and one set of limits. The timeout is still per call.
+- If the owning process dies, the stdin pipe closes, the launcher reads EOF
+  and exits, and `--rm` cleans up. Parked containers do not outlive the pool.
+- The whole containment suite runs through the pool as well as the cold path:
+  8 attacks × 2 paths, all contained. Mutation-checked: forwarding the API key,
+  or dropping `--network=none`, in the pool path alone fails the matching
+  `[warm]` test.
+
+### Methodology
+
+`benchmarks/pool_latency.py 200`: each call runs `python3 -c pass` in the
+sandbox, and latency is wall time from the call to its `Result`. 20 configs:
+cold or pool size {1, 2, 4, 8} × {1, 4} concurrent clients × {0, 0.5 s} gap
+between one client's calls. n=200 calls per config, 4,000 in total, all exit
+0. Warm configs start timing only once the pool is full. Percentiles are
+nearest-rank.
+
+### Results (seconds)
+
+| clients | gap | cold p50 / p95 / p99 | pool 1 | pool 2 | pool 4 | pool 8 |
+|---|---|---|---|---|---|---|
+| 1 | 0 | 0.178 / 0.195 / 0.199 | 0.127 / 0.138 / 0.144 | 0.072 / 0.107 / 0.114 | 0.044 / 0.052 / 0.059 | 0.044 / 0.052 / 0.059 |
+| 1 | 0.5 s | 0.228 / 0.241 / 0.247 | 0.057 / 0.060 / 0.063 | 0.057 / 0.062 / 0.065 | 0.058 / 0.062 / 0.064 | 0.058 / 0.061 / 0.063 |
+| 4 | 0 | 0.291 / 0.330 / 0.438 | **0.515 / 0.533 / 0.538** | 0.296 / 0.318 / 0.326 | 0.184 / 0.212 / 0.218 | 0.125 / 0.201 / 0.243 |
+| 4 | 0.5 s | 0.299 / 0.326 / 0.341 | 0.035 / 0.070 / 0.141 | 0.048 / 0.065 / 0.086 | 0.064 / 0.081 / 0.093 | 0.046 / 0.066 / 0.079 |
+
+### What this shows
+
+1. **When replenishment keeps up, the pool cuts per-call latency about 4×.**
+   1 client, 0.5 s gap: p50 0.228 s cold → 0.057 s warm. What remains is
+   mostly the Python interpreter booting after `exec`, which a pool cannot
+   remove because the command is not known until the call arrives.
+2. **Past the point where it keeps up, a bigger pool buys nothing.** At a
+   0.5 s gap with 1 client, sizes 1–8 are within 1 ms of each other at p50.
+   Back-to-back with 1 client, returns stop at size 4.
+3. **An undersized pool is worse than no pool.** 4 clients back-to-back
+   against a pool of 1: p50 0.515 s vs 0.291 s cold. A drained pool makes
+   each call wait for a full container start *including the launcher's
+   interpreter boot*, then pay a second interpreter boot after `exec`. That
+   is strictly more work than a cold call. (This is the likely mechanism,
+   not a measured breakdown.) Size the pool to concurrency, or don't use one.
+4. **The tail under contention gets worse at size 8.** 4 clients
+   back-to-back: p50 improves from size 4 to size 8 (0.184 → 0.125), but
+   p99 gets worse (0.218 → 0.243). Eight replacements starting at once
+   compete with the calls for the Docker daemon and the VM's CPUs.
+
+**What it means for the agent today:** a review is a single client whose
+tool calls are separated by LLM round trips of seconds, which is the
+"1 client, 0.5 s gap" row or friendlier. A pool of 1 gets the whole win. The
+win is about 0.17 s per sandboxed call, though, against a 216.3 s median
+review (re-measurement above). Even at 20 sandboxed calls per review, that
+would be ~3 s, under 2%. **That is an estimate from the tables above, not a
+measured end-to-end number.** The bigger payoff is Phase 4, where N workers
+share one daemon and row 3 and row 4 are the relevant ones.
+
+**Wired in after this measurement:** `tools.py` now routes `run_file` and
+`run_tests` through a pool of 1 per review (`SANDBOX_POOL_SIZE`, `0` = cold),
+and `run_agent` closes it in a `finally`. The containment test for the
+agent's tool path runs both ways, and it also asserts that no sandbox
+container is still running after the review closes its pool. A mutant
+`close_sandbox()` that skips closing fails it. The end-to-end effect on review
+latency has **not** been measured. It would take a full API-cost re-run of the
+harness to measure it.
+
+### Caveats
+
+- **The cold path got slower with a gap** (p50 0.178 back-to-back → 0.228
+  with a 0.5 s gap). My guess is that Docker Desktop's VM idles down between
+  calls, but I have not verified that. It also means the "4×" in point 1 is
+  partly the cold path getting slower, not only the warm path getting faster.
+  Back-to-back, warm vs cold is 0.044 vs 0.178.
+- **4 clients, 0.5 s gap, pool 1 has the lowest p50 of any config (0.035 s),**
+  lower than 1 client at the same gap (0.057 s). Unexplained. Possibly the
+  same VM effect in reverse (four clients keep it busy). Do not quote it as a
+  win for small pools.
+- At n=200, p99 is the 2nd-largest sample: a rough tail.
+- The workload is a no-op. A real `pytest` call spends seconds on actual work,
+  so the pool's share of real tool-call latency is smaller than shown here.
+- Docker Desktop on arm64 macOS, one run. Not repeated, and not measured on a
+  native Linux host.
+- Parked containers hold memory while idle (a Python launcher each, within
+  the same `--memory` cap). That was not measured.

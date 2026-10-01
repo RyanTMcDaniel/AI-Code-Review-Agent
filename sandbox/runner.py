@@ -86,10 +86,16 @@ def docker_available() -> bool:
 
 
 def docker_argv(name: str, repo_root: str, cmd: list[str], workdir: str,
-                limits: Limits, image: str = IMAGE) -> list[str]:
-    """The full `docker run` argv. Pure function, so it is unit-testable."""
+                limits: Limits, image: str = IMAGE,
+                interactive: bool = False) -> list[str]:
+    """The full `docker run` argv. Pure function, so it is unit-testable.
+
+    interactive keeps stdin open (-i); the warm pool (sandbox/pool.py) uses
+    it to hand a parked container its command. Every control is identical.
+    """
     return [
         "docker", "run",
+        *(["-i"] if interactive else []),
         "--rm",
         "--name", name,
         # network namespace with nothing but loopback

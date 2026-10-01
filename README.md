@@ -16,6 +16,10 @@ python main.py --repo /path/to/repo
 `run_file` and `run_tests` refuse to execute anything if Docker is not
 available. They never fall back to the host.
 
+Each review keeps one sandbox container pre-started (a warm pool, see
+`sandbox/pool.py`). Every container still runs a single command and is
+destroyed. Set `SANDBOX_POOL_SIZE=0` to start every call cold.
+
 ## Test
 
 ```bash
@@ -27,6 +31,7 @@ pytest tests/adversarial     # containment suite, needs Docker + the image
 
 - `agent.py`, `tools.py`, `prompts.py`, `main.py`: the agent loop and its tools
 - `sandbox/runner.py`: container spawn, isolation flags, kill path
+- `sandbox/pool.py`: warm pool of pre-started, single-use containers
 - `docker/`: sandbox Dockerfile (plus the naive/slim variants used for size comparison)
 - `tests/adversarial/`: one malicious fixture per control, with assertions
 - `benchmarks/`: harness and measured CSVs. See `RESULTS.md` for every number.

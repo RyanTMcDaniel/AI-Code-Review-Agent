@@ -66,12 +66,35 @@ def search_pattern(pattern, path, extensions=None):
 # Untrusted code never runs on the host. run_file and run_tests execute inside
 # a fresh locked-down container per call (sandbox/runner.py); if Docker is not
 # available they fail closed with an error the model can read.
+#
+# Calls take a pre-started container from a warm pool (sandbox/pool.py) so
+# container startup is off the critical path. Each container still runs one
+# command and is destroyed. A review is one client with seconds between tool
+# calls, and Phase 3 measured that a pool of 1 keeps up with that (RESULTS.md).
+# SANDBOX_POOL_SIZE=0 turns the pool off and every call starts cold.
+POOL_SIZE = int(os.environ.get('SANDBOX_POOL_SIZE', '1'))
 _repo_root = None
+_pool = None
 
 
 def set_repo_root(path):
-    global _repo_root
+    global _repo_root, _pool
+    close_sandbox()
     _repo_root = os.path.realpath(path)
+    if POOL_SIZE > 0:
+        try:
+            _pool = sandbox.WarmPool(_repo_root, POOL_SIZE)
+        except sandbox.SandboxUnavailable:
+            # Leave it to the cold path, which fails closed per call.
+            _pool = None
+
+
+def close_sandbox():
+    """Stop any parked containers. Safe to call more than once."""
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
 
 
 def _sandboxed(cmd_for, host_path, timeout_s):
@@ -79,8 +102,11 @@ def _sandboxed(cmd_for, host_path, timeout_s):
         return 'ERROR : no repository root set'
     try:
         cpath = sandbox.to_container_path(host_path, _repo_root)
-        result = sandbox.run(cmd_for(cpath), _repo_root,
-                             limits=sandbox.Limits(timeout_s=timeout_s))
+        if _pool is not None:
+            result = _pool.run(cmd_for(cpath), timeout_s=timeout_s)
+        else:
+            result = sandbox.run(cmd_for(cpath), _repo_root,
+                                 limits=sandbox.Limits(timeout_s=timeout_s))
     except ValueError as e:
         return f'ERROR : {e}'
     except sandbox.SandboxUnavailable as e:

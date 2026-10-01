@@ -71,3 +71,19 @@ arithmetic before launching, not after reading the bill. `--only` and
 `baseline.csv` and `baseline_meta.jsonl` committed. `_repos/` and `_raw/` are
 not committed — they're gitignored. Then copy the `summarize` table into
 `RESULTS.md` with the date and the methodology caveats above.
+
+# Sandbox micro-benchmarks (Phases 2–3)
+
+These need Docker and the sandbox image, but no API key. None of them calls
+the model.
+
+```bash
+python benchmarks/sandbox_overhead.py      # cold per-call cost + kill path
+python benchmarks/pool_latency.py 200      # cold vs warm pool, p50/p95/p99
+python benchmarks/plot_pool.py             # table + pool_latency.png for the latest run
+```
+
+`pool_latency.py` measures one sandboxed `python3 -c pass` call: the time an
+agent tool call waits for its sandbox, not the time the command spends doing
+real work. Percentiles are nearest-rank. At n=200, p99 is the second-largest
+sample, so treat it as a rough tail, not a precise one.

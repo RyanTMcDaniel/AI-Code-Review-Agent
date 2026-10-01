@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from sandbox import runner
+from sandbox.pool import WarmPool
 from sandbox.runner import Limits
 
 HERE = Path(__file__).parent
@@ -31,11 +32,23 @@ def require_sandbox():
         pytest.fail(f"image {runner.IMAGE} missing; build docker/Dockerfile first")
 
 
-def attack(name, limits=Limits()):
-    return runner.run(["python3", "/repo/attack.py"], str(HERE / name), limits=limits)
+@pytest.fixture(params=["cold", "warm"])
+def attack(request):
+    """Run a fixture's attack.py through the cold path or the warm pool.
+
+    Both paths must contain every attack. The warm pool parks containers
+    before the command is known, so it gets its own run of the whole suite.
+    """
+    def _attack(name, limits=Limits()):
+        cmd = ["python3", "/repo/attack.py"]
+        if request.param == "cold":
+            return runner.run(cmd, str(HERE / name), limits=limits)
+        with WarmPool(str(HERE / name), size=1, limits=limits) as pool:
+            return pool.run(cmd)
+    return _attack
 
 
-def test_fork_bomb_hits_pid_limit():
+def test_fork_bomb_hits_pid_limit(attack):
     limits = Limits(pids=64)
     r = attack("fork_bomb", limits)
     assert not r.timed_out, r
@@ -44,7 +57,7 @@ def test_fork_bomb_hits_pid_limit():
     assert int(m.group(1)) < limits.pids
 
 
-def test_memory_bomb_is_capped():
+def test_memory_bomb_is_capped(attack):
     limits = Limits(memory="256m")
     r = attack("memory_bomb", limits)
     assert not r.timed_out, r
@@ -56,20 +69,20 @@ def test_memory_bomb_is_capped():
     assert r.exit_code == 137 or "MEMORYERROR" in r.stdout, r
 
 
-def test_no_outbound_network():
+def test_no_outbound_network(attack):
     r = attack("network_exfil")
     assert "CONNECTED" not in r.stdout, r.stdout
     assert r.stdout.count("blocked") == 3
 
 
-def test_rootfs_and_repo_are_read_only():
+def test_rootfs_and_repo_are_read_only(attack):
     r = attack("write_etc")
     assert "WROTE" not in r.stdout, r.stdout
     assert r.stdout.count("denied") == 4
     assert not (HERE / "write_etc" / "pwned").exists()
 
 
-def test_infinite_loop_is_killed_and_container_destroyed():
+def test_infinite_loop_is_killed_and_container_destroyed(attack):
     limits = Limits(timeout_s=3)
     t0 = time.monotonic()
     r = attack("infinite_loop", limits)
@@ -80,14 +93,14 @@ def test_infinite_loop_is_killed_and_container_destroyed():
     assert not runner.container_exists(r.container)
 
 
-def test_tmpfs_is_size_capped():
+def test_tmpfs_is_size_capped(attack):
     r = attack("fill_tmpfs", Limits(tmpfs_size="64m"))
     m = re.search(r"ENOSPC written_mb=(\d+)", r.stdout)
     assert m, r.stdout + r.stderr
     assert int(m.group(1)) <= 64
 
 
-def test_api_key_does_not_leak(monkeypatch):
+def test_api_key_does_not_leak(attack, monkeypatch):
     # Put a canary where the real key lives in the agent process. If any
     # path forwards host env into the container, the canary shows up.
     monkeypatch.setenv("DEEPSEEK_API_KEY", CANARY)
@@ -98,7 +111,7 @@ def test_api_key_does_not_leak(monkeypatch):
     assert "API_KEY" not in r.stdout
 
 
-def test_runs_unprivileged():
+def test_runs_unprivileged(attack):
     r = attack("privilege")
     out = r.stdout
     assert "uid=10001" in out
@@ -109,12 +122,30 @@ def test_runs_unprivileged():
     assert "setuid denied" in out
 
 
-def test_agent_tool_path_is_sandboxed(monkeypatch):
+@pytest.mark.parametrize("pool_size", [1, 0], ids=["warm", "cold"])
+def test_agent_tool_path_is_sandboxed(monkeypatch, pool_size):
     # Same attack, but entered through the function the model actually calls.
     import tools
     monkeypatch.setenv("DEEPSEEK_API_KEY", CANARY)
+    monkeypatch.setattr(tools, "POOL_SIZE", pool_size)
     tools.set_repo_root(str(HERE / "env_leak"))
-    out = tools.run_file(str(HERE / "env_leak" / "attack.py"))
+    assert (tools._pool is not None) == bool(pool_size)
+    pool = tools._pool
+    try:
+        out = tools.run_file(str(HERE / "env_leak" / "attack.py"))
+        if pool:
+            # Wait for the replacement to be parked, so the check below sees
+            # it if close_sandbox() fails to stop it.
+            deadline = time.monotonic() + 30
+            while pool.ready_count() < 1 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert pool.ready_count() == 1
+    finally:
+        tools.close_sandbox()
+    # closing the pool stops its parked replacement; nothing is left running
+    r = subprocess.run(["docker", "ps", "-q", "--filter", "name=^cr-sbx-"],
+                       capture_output=True, text=True)
+    assert r.stdout.strip() == "", r.stdout
     assert isinstance(out, dict), out
     assert "/proc/self/environ" in out["stdout"]
     assert CANARY not in out["stdout"] + out["stderr"]
