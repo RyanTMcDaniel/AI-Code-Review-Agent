@@ -168,3 +168,62 @@ reports median and max, not p95.
 5. Fixture code is trusted only as far as its own test suite: a
    `test_*.py` in the reviewed repo runs with exactly the same limits as
    the attacks above.
+
+---
+
+## Re-measurement after Phase 2 + agent fixes
+
+**Date:** 2026-10-01 · **Agent measured:** `a9fdbb8` · **Data:**
+`benchmarks/after_phase2.csv`, `benchmarks/after_phase2_outcomes.csv`
+· **Comparison:** `python benchmarks/compare.py benchmarks/baseline.csv benchmarks/after_phase2.csv`
+
+**Methodology:** same harness, same pinned fixtures, same model
+(`deepseek-v4-flash`), `--repeats 3 --sleep 2 --only
+whatthepatch,python-dotenv,humanize,tenacity,click`, which are the 5 repos with
+3 clean baseline runs each. Run from a clean worktree (`agent_dirty=False` on
+every row).
+
+**Three things changed between baseline and this run, all measured
+together:** sandboxed execution (Phase 2), `MAX_TOKENS` 4096 → 32768, and the
+forced final answer. The sandbox's own cost is measured separately above
+(~0.16 s per tool call), so it accounts for very little of the latency change.
+
+| | Before (`8413903`) | After (`a9fdbb8`) |
+|---|---|---|
+| runs that produced a review | **0 / 15** | **15 / 15** |
+| ↳ completed naturally | 0 | 7 |
+| ↳ hit 20 iterations, answered in the forced final call | 0 | 8 |
+| median findings per run | 0 | 16 |
+| median wall time | 58.1 s | 216.3 s |
+| total tokens, 15 runs | 23,490,223 | 29,471,439 |
+| share of input tokens served from cache | 0.820 | 0.854 |
+
+Per repo (medians, n=3 each):
+
+| Repo | before s | after s | before tokens | after tokens | after findings |
+|---|---|---|---|---|---|
+| whatthepatch | 51.6 | 125.6 | 720,926 | 2,215,032 | 19 |
+| python-dotenv | 54.2 | 275.7 | 401,141 | 1,246,066 | 15 |
+| humanize | 57.5 | 241.3 | 1,092,457 | 1,691,536 | 15 |
+| tenacity | 89.4 | 135.3 | 1,276,221 | 1,525,268 | 16 |
+| click | 149.0 | 216.3 | 3,330,048 | 1,814,227 | 16 |
+
+**The honest reading:** the agent went from never producing a review to
+always producing one, and that costs about 3.7× the median wall time and 25%
+more tokens. The baseline was cheap only because it died early.
+
+**Caveats:**
+- **Findings are counted, not graded.** The count is the number of
+  `**[CATEGORY]` headers in the report. Nobody has checked whether the
+  findings are correct, so this measures "produces a structured review", not
+  "finds real bugs". A precision/recall eval on planted bugs is the next step.
+- 8 of 15 runs still hit the iteration limit. The forced answer rescues
+  them, but the agent is spending its budget exploring rather than choosing
+  when to stop.
+- click's median tokens *fell* (3.33M → 1.81M) even though it now
+  completes. The cause has not been investigated, and with n=3 it may be
+  noise.
+- The 4.3M-token tenacity run and the 3.3M/3.5M-token runs show high
+  variance between repeats. n=3 supports medians, not tail claims.
+- Baseline totals here exclude jinja (not re-run), so they differ from the
+  Phase 0 section's 26.1M total.
