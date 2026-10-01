@@ -1,0 +1,4 @@
+timestamp_utc,variant,dockerfile,size_bytes,size_mb,docker_server,host_arch,agent_sha
+2026-10-01T07:02:18+00:00,naive,docker/Dockerfile.naive,409510469,409.5,29.5.3,arm64,33f394275880aaf4c489921e8218221408c22344
+2026-10-01T07:02:18+00:00,slim-single,docker/Dockerfile.slim-single,52899818,52.9,29.5.3,arm64,33f394275880aaf4c489921e8218221408c22344
+2026-10-01T07:02:19+00:00,multistage,docker/Dockerfile,47637131,47.6,29.5.3,arm64,33f394275880aaf4c489921e8218221408c22344
