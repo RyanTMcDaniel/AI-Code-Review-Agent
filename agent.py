@@ -227,5 +227,25 @@ def run_agent(repo_path):
                 "content": json.dumps(result),
             })
 
+    # Out of exploration budget. Throwing away everything gathered so far was
+    # the old behaviour; instead make one last call with tools disabled so the
+    # model must write the review from what it already has.
     stats["max_iterations_hit"] = True
-    return finish('ERROR : Max iterations reached')
+    messages.append({
+        "role": "user",
+        "content": "Your exploration budget is used up. Do not call any more tools. "
+                   "Write the final review now, in the required format, based only "
+                   "on what you have already seen.",
+    })
+    response = client.chat.completions.create(
+        model=MODEL,
+        max_tokens=MAX_TOKENS,
+        tools=TOOLS,
+        tool_choice="none",
+        messages=messages,
+    )
+    stats["llm_calls"] += 1
+    _accumulate_usage(stats, response)
+    choice = response.choices[0]
+    stats["finish_reason"] = choice.finish_reason
+    return finish(choice.message.content or 'ERROR : Max iterations reached')
