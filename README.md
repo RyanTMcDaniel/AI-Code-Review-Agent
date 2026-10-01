@@ -27,6 +27,7 @@ pytest tests/adversarial     # containment suite, needs Docker + the image
 
 - `agent.py`, `tools.py`, `prompts.py`, `main.py`: the agent loop and its tools
 - `sandbox/runner.py`: container spawn, isolation flags, kill path
+- `sandbox/pool.py`: warm pool of pre-started, single-use containers
 - `docker/`: sandbox Dockerfile (plus the naive/slim variants used for size comparison)
 - `tests/adversarial/`: one malicious fixture per control, with assertions
 - `benchmarks/`: harness and measured CSVs. See `RESULTS.md` for every number.
