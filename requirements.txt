@@ -13,3 +13,6 @@
 openai==3.8.0
 psutil==7.2.2
 python-dotenv==1.2.3
+
+# tests/ -- unit tests and the adversarial containment suite
+pytest==8.4.2

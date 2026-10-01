@@ -10,3 +10,4 @@ benchmarks/_raw/
 benchmarks/__pycache__/
 # NOTE: baseline.csv and baseline_meta.jsonl ARE committed. That's the deliverable.
 reviews/
+.pytest_cache/
