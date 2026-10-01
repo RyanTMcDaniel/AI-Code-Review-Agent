@@ -5,7 +5,7 @@ import time
 
 from openai import OpenAI
 
-from tools import TOOLS, dispatch_tool
+from tools import TOOLS, dispatch_tool, set_repo_root
 from prompts import SYSTEM_PROMPT
 
 # CLAUDE.md rule 2 -- provider and model string live in exactly ONE place each.
@@ -134,6 +134,7 @@ def run_agent(repo_path):
     """Run one review. Returns (review_text, stats)."""
     stats = new_stats()
     t0 = time.perf_counter()
+    set_repo_root(repo_path)
     client = get_client()
 
     # OpenAI carries the system prompt as the first message; Anthropic passed it
