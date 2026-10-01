@@ -15,7 +15,10 @@ PROVIDER = "deepseek"
 MODEL = "deepseek-v4-flash"
 BASE_URL = "https://api.deepseek.com"
 
-MAX_TOKENS = 4096
+# deepseek-v4-flash thinks by default, and its reasoning tokens spend the same
+# max_tokens budget as the visible answer. At 4096 the final turn could run out
+# while still reasoning and return empty content (finish_reason="length").
+MAX_TOKENS = 32768
 MAX_ITERATIONS = 20
 
 # The output format demanded by SYSTEM_PROMPT: **[CATEGORY] file.py line N**
