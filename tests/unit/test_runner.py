@@ -43,3 +43,10 @@ def test_symlink_escape_rejected(tmp_path):
 def test_client_env_strips_keys(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "secret")
     assert "DEEPSEEK_API_KEY" not in _client_env()
+
+
+def test_interactive_argv_keeps_every_control():
+    base = docker_argv("n", "/r", ["python3"], "/repo", Limits())
+    inter = docker_argv("n", "/r", ["python3"], "/repo", Limits(), interactive=True)
+    assert inter[:3] == ["docker", "run", "-i"]
+    assert inter[3:] == base[2:]
