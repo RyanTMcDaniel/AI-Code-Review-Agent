@@ -1,6 +1,7 @@
 import os
 import re
-import subprocess
+
+import sandbox
 
 
 def list_files(path, extensions=None):
@@ -62,47 +63,60 @@ def search_pattern(pattern, path, extensions=None):
     else: 
         return results
 
+# Untrusted code never runs on the host. run_file and run_tests execute inside
+# a fresh locked-down container per call (sandbox/runner.py); if Docker is not
+# available they fail closed with an error the model can read.
+_repo_root = None
+
+
+def set_repo_root(path):
+    global _repo_root
+    _repo_root = os.path.realpath(path)
+
+
+def _sandboxed(cmd_for, host_path, timeout_s):
+    if _repo_root is None:
+        return 'ERROR : no repository root set'
+    try:
+        cpath = sandbox.to_container_path(host_path, _repo_root)
+        result = sandbox.run(cmd_for(cpath), _repo_root,
+                             limits=sandbox.Limits(timeout_s=timeout_s))
+    except ValueError as e:
+        return f'ERROR : {e}'
+    except sandbox.SandboxUnavailable as e:
+        return f'ERROR : sandbox unavailable, code was not executed ({e})'
+    if result.timed_out:
+        return 'ERROR : Execution time out'
+    return result
+
+
 def run_file(file_path):
     if not file_path.endswith('.py'):
         return 'ERROR: Only Python files supported'
-    
+
     if not os.path.exists(file_path):
         return 'ERROR : File not found'
-    
-    try:
-        result = subprocess.run(['python3', file_path], capture_output=True, text=True, timeout=10)
 
-        return {
-            'stdout':result.stdout,
-            'stderr':result.stderr,
-            'exit_code':result.returncode
-        }
-    except subprocess.TimeoutExpired:
-        return 'ERROR : Execution time out'
-    
+    result = _sandboxed(lambda p: ['python3', p], file_path, 10)
+    if isinstance(result, str):
+        return result
+    return {
+        'stdout': result.stdout,
+        'stderr': result.stderr,
+        'exit_code': result.exit_code
+    }
+
+
 def run_tests(file_path):
     if not os.path.exists(file_path):
         return 'ERROR : Path not found'
-    
-    try:
-        result = subprocess.run(["pytest", file_path, "--tb=short", "-q"], capture_output=True, text=True, timeout=30)
-        return result.stdout + result.stderr
-    except FileNotFoundError:
-        test_files = list_files(file_path, extensions=['.py'])
-        test_files = [f for f in test_files if os.path.basename(f).startswith('test_')]
 
-        if test_files:
-            outputs = []
-            for f in test_files:
-                try:
-                    result = subprocess.run(['python3', f], capture_output=True, text=True, timeout=30)
-                    outputs.append(result.stdout + result.stderr)
-                except subprocess.TimeoutExpired:
-                    return 'ERROR : Tests timed out'
-                
-            return '\n'.join(outputs)
-        else:
-            return 'No test framework detected'
+    result = _sandboxed(
+        lambda p: ['python3', '-m', 'pytest', p, '--tb=short', '-q', '-p', 'no:cacheprovider'],
+        file_path, 30)
+    if isinstance(result, str):
+        return 'ERROR : Tests timed out' if result == 'ERROR : Execution time out' else result
+    return result.stdout + result.stderr
 
 
 def dispatch_tool(name, inputs):
@@ -120,89 +134,114 @@ def dispatch_tool(name, inputs):
         return f"Error: unknown tool '{name}'"
 
         
+# OpenAI-wire tool schema. DeepSeek speaks the OpenAI protocol, so the tool
+# definitions move from Anthropic's shape to OpenAI's:
+#
+#   Anthropic: {"name", "description", "input_schema"}
+#   OpenAI:    {"type": "function",
+#               "function": {"name", "description", "parameters"}}
+#
+# Same JSON Schema body -- one level deeper, and the key is "parameters".
 TOOLS = [
     {
-        "name": "list_files",
-        "description": "Lists all files in a directory recursively. Use this first to understand the repo structure before reading any files.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "The directory path to list files from"
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "Lists all files in a directory recursively. Use this first to understand the repo structure before reading any files.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The directory path to list files from"
+                    },
+                    "extensions": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional list of file extensions to filter by e.g. ['.py', '.js']. If omitted returns all files."
+                    }
                 },
-                "extensions": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Optional list of file extensions to filter by e.g. ['.py', '.js']. If omitted returns all files."
-                }
-            },
-            "required": ["path"]
+                "required": ["path"]
+            }
         }
     },
     {
-        "name": "read_file",
-        "description": "Reads a file and returns its contents with line numbers. Use to inspect specific files after identifying them with list_files.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "file_path": {
-                    "type": "string",
-                    "description": "The full path to the file to read"
-                }
-            },
-            "required": ["file_path"]
-        }
-    },
-    {
-        "name": "search_pattern",
-        "description": "Searches for a regex pattern across all files in a directory. Use to find specific functions, variables, or suspicious patterns across the whole codebase.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "Regex pattern to search for"
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Reads a file and returns its contents with line numbers. Use to inspect specific files after identifying them with list_files.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "The full path to the file to read"
+                    }
                 },
-                "path": {
-                    "type": "string",
-                    "description": "Directory to search in"
+                "required": ["file_path"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_pattern",
+            "description": "Searches for a regex pattern across all files in a directory. Use to find specific functions, variables, or suspicious patterns across the whole codebase.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": "Regex pattern to search for"
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Directory to search in"
+                    },
+                    "extensions": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional file extension filter"
+                    }
                 },
-                "extensions": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Optional file extension filter"
-                }
-            },
-            "required": ["pattern", "path"]
+                "required": ["pattern", "path"]
+            }
         }
     },
     {
-        "name": "run_file",
-        "description": "Executes a Python file and returns stdout, stderr, and exit code. Use to verify if code actually runs without errors.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "file_path": {
-                    "type": "string",
-                    "description": "Path to the Python file to execute"
-                }
-            },
-            "required": ["file_path"]
+        "type": "function",
+        "function": {
+            "name": "run_file",
+            "description": "Executes a Python file and returns stdout, stderr, and exit code. Use to verify if code actually runs without errors.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Path to the Python file to execute"
+                    }
+                },
+                "required": ["file_path"]
+            }
         }
     },
     {
-        "name": "run_tests",
-        "description": "Runs the test suite for a project using pytest. Use to check if existing tests pass before and after reviewing changes.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "file_path": {
-                    "type": "string",
-                    "description": "Path to the project root to run tests from"
-                }
-            },
-            "required": ["file_path"]
+        "type": "function",
+        "function": {
+            "name": "run_tests",
+            "description": "Runs the test suite for a project using pytest. Use to check if existing tests pass before and after reviewing changes.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Path to the project root to run tests from"
+                    }
+                },
+                "required": ["file_path"]
+            }
         }
     }
 ]
+
+TOOL_NAMES = [t["function"]["name"] for t in TOOLS]

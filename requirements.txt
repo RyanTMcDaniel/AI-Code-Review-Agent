@@ -1,0 +1,18 @@
+# Direct dependencies only, derived from actual import statements across every
+# .py file in this repo. Transitive deps (pydantic, httpx, anyio, jiter, ...)
+# are resolved by pip and deliberately not pinned here.
+#
+#   openai -> agent.py   (DeepSeek is OpenAI-wire-compatible; the SDK is
+#                         pointed at https://api.deepseek.com via base_url)
+#   psutil -> benchmarks/harness.py
+#   python-dotenv -> main.py  (loads .env at the process entrypoint so the API
+#                              key never has to be exported by hand)
+#
+# Everything else imported by this project is stdlib.
+
+openai==3.8.0
+psutil==7.2.2
+python-dotenv==1.2.3
+
+# tests/ -- unit tests and the adversarial containment suite
+pytest==8.4.2

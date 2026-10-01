@@ -1,0 +1,16 @@
+run_id,repo,repeat_index,outcome,finish_reason,iterations,findings,agent_sha
+5c52d7ac721a,whatthepatch,0,forced_final,stop,20,23,a9fdbb8dab020508660b8cbb416625026c95bd5c
+131f81f5abe0,whatthepatch,1,completed,stop,15,10,a9fdbb8dab020508660b8cbb416625026c95bd5c
+d76514a0f1f6,whatthepatch,2,completed,stop,13,19,a9fdbb8dab020508660b8cbb416625026c95bd5c
+d8d835a33ad5,python-dotenv,0,completed,stop,20,14,a9fdbb8dab020508660b8cbb416625026c95bd5c
+e8186d54fde0,python-dotenv,1,forced_final,stop,20,22,a9fdbb8dab020508660b8cbb416625026c95bd5c
+f6da7e27afac,python-dotenv,2,completed,stop,16,15,a9fdbb8dab020508660b8cbb416625026c95bd5c
+98122e7ee183,humanize,0,completed,stop,18,13,a9fdbb8dab020508660b8cbb416625026c95bd5c
+bdd155174987,humanize,1,completed,stop,12,15,a9fdbb8dab020508660b8cbb416625026c95bd5c
+90d7413ef603,humanize,2,forced_final,stop,20,23,a9fdbb8dab020508660b8cbb416625026c95bd5c
+9a1231518a69,tenacity,0,forced_final,stop,20,16,a9fdbb8dab020508660b8cbb416625026c95bd5c
+2be923912ea0,tenacity,1,forced_final,stop,20,18,a9fdbb8dab020508660b8cbb416625026c95bd5c
+d602f896a62a,tenacity,2,completed,stop,20,8,a9fdbb8dab020508660b8cbb416625026c95bd5c
+5bba7d4fe757,click,0,forced_final,stop,20,16,a9fdbb8dab020508660b8cbb416625026c95bd5c
+8f0b578ebec1,click,1,forced_final,stop,20,27,a9fdbb8dab020508660b8cbb416625026c95bd5c
+a4c8cd4b0c20,click,2,forced_final,stop,20,14,a9fdbb8dab020508660b8cbb416625026c95bd5c

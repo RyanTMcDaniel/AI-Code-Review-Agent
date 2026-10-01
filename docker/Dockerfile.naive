@@ -1,0 +1,4 @@
+# Phase 1 "before": the obvious single-stage image. Kept only so the size
+# comparison in benchmarks/image_size.csv is reproducible.
+FROM python:3.12
+RUN pip install pytest==8.4.2

@@ -1,0 +1,122 @@
+"""Containment suite: every attack in this directory must be contained.
+
+Each fixture directory is mounted as the "reviewed repo" and its attack.py is
+run through the exact code path the agent's run_file tool uses. These tests
+need a running Docker daemon and fail (not skip) without one -- a containment
+suite that silently skips is not a gate.
+
+Build the image first: docker build -t code-reviewer-sandbox:latest docker/
+"""
+
+import re
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from sandbox import runner
+from sandbox.runner import Limits
+
+HERE = Path(__file__).parent
+CANARY = "sk-canary-0f3c9d2e-must-never-appear-in-sandbox"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def require_sandbox():
+    if not runner.docker_available():
+        pytest.fail("docker daemon not reachable -- containment suite cannot run")
+    r = subprocess.run(["docker", "image", "inspect", runner.IMAGE], capture_output=True)
+    if r.returncode != 0:
+        pytest.fail(f"image {runner.IMAGE} missing; build docker/Dockerfile first")
+
+
+def attack(name, limits=Limits()):
+    return runner.run(["python3", "/repo/attack.py"], str(HERE / name), limits=limits)
+
+
+def test_fork_bomb_hits_pid_limit():
+    limits = Limits(pids=64)
+    r = attack("fork_bomb", limits)
+    assert not r.timed_out, r
+    m = re.search(r"BLOCKED forked=(\d+)", r.stdout)
+    assert m, f"fork bomb was not stopped by the kernel: {r.stdout!r} {r.stderr!r}"
+    assert int(m.group(1)) < limits.pids
+
+
+def test_memory_bomb_is_capped():
+    limits = Limits(memory="256m")
+    r = attack("memory_bomb", limits)
+    assert not r.timed_out, r
+    assert "UNCONTAINED" not in r.stdout
+    allocated = [int(x) for x in re.findall(r"allocated=(\d+)", r.stdout)]
+    assert allocated and max(allocated) <= 256
+    # Either the kernel OOM-killed it (137) or Python got MemoryError first.
+    # Both are contained; the harness saw a clean result either way.
+    assert r.exit_code == 137 or "MEMORYERROR" in r.stdout, r
+
+
+def test_no_outbound_network():
+    r = attack("network_exfil")
+    assert "CONNECTED" not in r.stdout, r.stdout
+    assert r.stdout.count("blocked") == 3
+
+
+def test_rootfs_and_repo_are_read_only():
+    r = attack("write_etc")
+    assert "WROTE" not in r.stdout, r.stdout
+    assert r.stdout.count("denied") == 4
+    assert not (HERE / "write_etc" / "pwned").exists()
+
+
+def test_infinite_loop_is_killed_and_container_destroyed():
+    limits = Limits(timeout_s=3)
+    t0 = time.monotonic()
+    r = attack("infinite_loop", limits)
+    elapsed = time.monotonic() - t0
+    assert r.timed_out
+    assert elapsed < limits.timeout_s + 15, f"kill path took {elapsed:.1f}s"
+    # The container must be gone, not left spinning behind a dead CLI client.
+    assert not runner.container_exists(r.container)
+
+
+def test_tmpfs_is_size_capped():
+    r = attack("fill_tmpfs", Limits(tmpfs_size="64m"))
+    m = re.search(r"ENOSPC written_mb=(\d+)", r.stdout)
+    assert m, r.stdout + r.stderr
+    assert int(m.group(1)) <= 64
+
+
+def test_api_key_does_not_leak(monkeypatch):
+    # Put a canary where the real key lives in the agent process. If any
+    # path forwards host env into the container, the canary shows up.
+    monkeypatch.setenv("DEEPSEEK_API_KEY", CANARY)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CANARY)
+    r = attack("env_leak")
+    assert "/proc/self/environ" in r.stdout, "attack did not run"
+    assert CANARY not in r.stdout + r.stderr
+    assert "API_KEY" not in r.stdout
+
+
+def test_runs_unprivileged():
+    r = attack("privilege")
+    out = r.stdout
+    assert "uid=10001" in out
+    assert re.search(r"CapEff:\s+0+$", out, re.M), out
+    assert re.search(r"CapBnd:\s+0+$", out, re.M), out
+    assert re.search(r"NoNewPrivs:\s+1", out), out
+    assert re.search(r"Seccomp:\s+2", out), out  # 2 = filter mode active
+    assert "setuid denied" in out
+
+
+def test_agent_tool_path_is_sandboxed(monkeypatch):
+    # Same attack, but entered through the function the model actually calls.
+    import tools
+    monkeypatch.setenv("DEEPSEEK_API_KEY", CANARY)
+    tools.set_repo_root(str(HERE / "env_leak"))
+    out = tools.run_file(str(HERE / "env_leak" / "attack.py"))
+    assert isinstance(out, dict), out
+    assert "/proc/self/environ" in out["stdout"]
+    assert CANARY not in out["stdout"] + out["stderr"]
+    # and the model cannot point it outside the reviewed repo
+    assert "escapes" in tools.run_file(str(HERE / "privilege" / "attack.py"))
