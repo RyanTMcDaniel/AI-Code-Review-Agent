@@ -6,7 +6,9 @@ _raw/<run_id>.stdout.txt and writes <csv>_outcomes.csv:
 
   completed        the model stopped calling tools and answered
   truncated        final turn hit max_tokens (finish_reason=length)
-  max_iterations   the loop ran out of iterations before answering
+  forced_final     ran out of iterations, then answered in the forced
+                   tool-free final call (agent >= a9fdbb8)
+  max_iterations   ran out of iterations and returned no review
 
     python benchmarks/outcomes.py benchmarks/baseline.csv
 """
@@ -22,7 +24,9 @@ def classify(blob):
     if blob is None:
         return "no_stats"
     if blob.get("max_iterations_hit"):
-        return "max_iterations"
+        # The forced final call ends with finish_reason=stop; before it
+        # existed, the last recorded turn was a tool call.
+        return "forced_final" if blob.get("finish_reason") == "stop" else "max_iterations"
     if blob.get("finish_reason") == "length":
         return "truncated"
     return "completed"
