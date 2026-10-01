@@ -5,7 +5,7 @@ import time
 
 from openai import OpenAI
 
-from tools import TOOLS, dispatch_tool, set_repo_root
+from tools import TOOLS, close_sandbox, dispatch_tool, set_repo_root
 from prompts import SYSTEM_PROMPT
 
 # CLAUDE.md rule 2 -- provider and model string live in exactly ONE place each.
@@ -135,6 +135,13 @@ def _parse_tool_arguments(raw):
 
 def run_agent(repo_path):
     """Run one review. Returns (review_text, stats)."""
+    try:
+        return _review(repo_path)
+    finally:
+        close_sandbox()  # stop the review's parked sandbox containers
+
+
+def _review(repo_path):
     stats = new_stats()
     t0 = time.perf_counter()
     set_repo_root(repo_path)

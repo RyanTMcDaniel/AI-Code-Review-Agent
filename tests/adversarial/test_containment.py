@@ -122,12 +122,30 @@ def test_runs_unprivileged(attack):
     assert "setuid denied" in out
 
 
-def test_agent_tool_path_is_sandboxed(monkeypatch):
+@pytest.mark.parametrize("pool_size", [1, 0], ids=["warm", "cold"])
+def test_agent_tool_path_is_sandboxed(monkeypatch, pool_size):
     # Same attack, but entered through the function the model actually calls.
     import tools
     monkeypatch.setenv("DEEPSEEK_API_KEY", CANARY)
+    monkeypatch.setattr(tools, "POOL_SIZE", pool_size)
     tools.set_repo_root(str(HERE / "env_leak"))
-    out = tools.run_file(str(HERE / "env_leak" / "attack.py"))
+    assert (tools._pool is not None) == bool(pool_size)
+    pool = tools._pool
+    try:
+        out = tools.run_file(str(HERE / "env_leak" / "attack.py"))
+        if pool:
+            # Wait for the replacement to be parked, so the check below sees
+            # it if close_sandbox() fails to stop it.
+            deadline = time.monotonic() + 30
+            while pool.ready_count() < 1 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert pool.ready_count() == 1
+    finally:
+        tools.close_sandbox()
+    # closing the pool stops its parked replacement; nothing is left running
+    r = subprocess.run(["docker", "ps", "-q", "--filter", "name=^cr-sbx-"],
+                       capture_output=True, text=True)
+    assert r.stdout.strip() == "", r.stdout
     assert isinstance(out, dict), out
     assert "/proc/self/environ" in out["stdout"]
     assert CANARY not in out["stdout"] + out["stderr"]
