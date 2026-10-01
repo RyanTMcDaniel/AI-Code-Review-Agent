@@ -1,0 +1,80 @@
+{
+  "_comment": "Every repo is pinned to a full 40-char SHA (CLAUDE.md rule 3). SHAs resolved with `git ls-remote <url> HEAD` on 2026-09-03 UTC. Do not re-resolve them for a re-measurement -- a repo that gained 200 files is not a fair rerun. size_bucket is our own label, used for grouping in the summary.",
+  "_pinned_utc": "2026-09-03",
+  "fixtures": [
+    {
+      "name": "whatthepatch",
+      "url": "https://github.com/cscorley/whatthepatch",
+      "sha": "07b3e145ccd356cff202ff23d1694d6d4e9e0b2e",
+      "size_bucket": "tiny",
+      "note": "single-purpose diff parser, ~10 files"
+    },
+    {
+      "name": "python-dotenv",
+      "url": "https://github.com/theskumar/python-dotenv",
+      "sha": "a00cb2eed0704cd6d2071b2004c37e95ccc86ee5",
+      "size_bucket": "tiny"
+    },
+    {
+      "name": "humanize",
+      "url": "https://github.com/python-humanize/humanize",
+      "sha": "3201e702ed7eae506f793fad0aec204f387aeb4c",
+      "size_bucket": "small"
+    },
+    {
+      "name": "tenacity",
+      "url": "https://github.com/jd/tenacity",
+      "sha": "3e58094d3bc414975aad9eadf343a32bdb3b89b3",
+      "size_bucket": "small"
+    },
+    {
+      "name": "click",
+      "url": "https://github.com/pallets/click",
+      "sha": "36baa15ff831b939a22bc527cd76ce653ef6f66d",
+      "size_bucket": "medium"
+    },
+    {
+      "name": "jinja",
+      "url": "https://github.com/pallets/jinja",
+      "sha": "5ef70112a1ff19c05324ff889dd30405b1002044",
+      "size_bucket": "medium"
+    },
+    {
+      "name": "httpx",
+      "url": "https://github.com/encode/httpx",
+      "sha": "b5addb64f0161ff6bfe94c124ef76f6a1fba5254",
+      "size_bucket": "medium"
+    },
+    {
+      "name": "rich",
+      "url": "https://github.com/Textualize/rich",
+      "sha": "9d8f9a372cc5916fd4781fec207ced7ddac2f08f",
+      "size_bucket": "large"
+    },
+    {
+      "name": "flask",
+      "url": "https://github.com/pallets/flask",
+      "sha": "d318b683471101618febed18996405ad26462110",
+      "size_bucket": "large"
+    },
+    {
+      "name": "sqlmodel",
+      "url": "https://github.com/fastapi/sqlmodel",
+      "sha": "7fec3bcbdbca5b29b21ac4777e3fb341d8a7e4e1",
+      "size_bucket": "large"
+    },
+    {
+      "name": "pydantic",
+      "url": "https://github.com/pydantic/pydantic",
+      "sha": "74a852ea4838a03519e09a9dae4806dcdc026bf5",
+      "size_bucket": "xlarge",
+      "note": "500+ files, this is your ceiling case"
+    },
+    {
+      "name": "sentry-python",
+      "url": "https://github.com/getsentry/sentry-python",
+      "sha": "8e54169650e80e7f540a47fc7902e9a488940f2e",
+      "size_bucket": "xlarge"
+    }
+  ]
+}
