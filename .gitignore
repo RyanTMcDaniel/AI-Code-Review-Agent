@@ -3,3 +3,10 @@ __pycache__/
 *.pyc
 review_output.md
 venv/
+.venv/
+# Phase 0 benchmark artifacts
+benchmarks/_repos/
+benchmarks/_raw/
+benchmarks/__pycache__/
+# NOTE: baseline.csv and baseline_meta.jsonl ARE committed. That's the deliverable.
+reviews/
