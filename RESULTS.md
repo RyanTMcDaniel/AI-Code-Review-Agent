@@ -9,26 +9,65 @@ model pinned in `agent.py`: `deepseek` / `deepseek-v4-flash`.
 
 ---
 
-## Phase 0: Baseline (NOT YET MEASURED)
+## Phase 0: Baseline
 
-**Date:** 2026-10-01
-**Status:** blocked. The harness ran all 12 fixtures × 3 repeats and every run
-failed with `401 Authentication Fails` from the DeepSeek API: the key in
-`.env` is invalid. No usable rows, so no `baseline.csv` is committed. The
-failed output is kept locally in `benchmarks/_raw/` (gitignored).
+**Date:** 2026-10-01 · **Agent measured:** `8413903` (pre-sandbox, tools run on
+the host, `MAX_TOKENS=4096`, `MAX_ITERATIONS=20`) · **Data:**
+`benchmarks/baseline.csv`, `benchmarks/baseline_outcomes.csv`
 
-**To finish it:** the baseline has to measure the agent *before* the sandbox,
-which means commit `8413903` (the last commit where run_file/run_tests executed
-on the host). With a valid key:
+**Methodology:** `benchmarks/harness.py run --repeats 3 --sleep 2` over the
+SHA-pinned fixtures, one review per subprocess. `benchmarks/outcomes.py`
+classifies each run from the agent's own stats JSON, because the harness's
+`ok` status means only "exited 0".
 
-```bash
-git worktree add ../acr-baseline 8413903
-cd ../acr-baseline && cp ../AI_Code_Reviewer/.env . && ln -s ../AI_Code_Reviewer/benchmarks/_repos benchmarks/_repos
-python benchmarks/harness.py run --repeats 3 --sleep 2
-```
+**Scope:** stopped early by choice after 17 of 36 planned runs, covering the
+5 smallest fixtures × 3 plus 2 jinja runs. By then the result was clear, and
+the remaining repos are the most token-expensive. One jinja row
+(`exit -15`) is the run I killed while stopping the harness. It is kept in
+the CSV and excluded from everything below.
 
-Then copy `baseline.csv` back and commit it. The harness records `agent_sha` per
-row, so you can verify which code it measured.
+### The headline: the shipped agent produced zero reviews
+
+| Outcome (16 clean exits) | Runs | Cause |
+|---|---|---|
+| completed a review | **0** | |
+| `truncated`: final turn hit `max_tokens`, empty content | 10 | the model reasons by default; reasoning tokens used the whole 4096 budget |
+| `max_iterations`: used all 20 iterations, then discarded everything | 6 | the loop returned an error string instead of a review |
+
+Every run "succeeded" by exit code and every report file was an error
+string. Without the outcomes classifier this would have looked like a
+working baseline.
+
+### Cost and latency of producing nothing
+
+From `harness.py summarize` (the 16 clean runs):
+
+| Repo | n | files | median wall | total tokens (median) |
+|---|---|---|---|---|
+| python-dotenv | 3 | 47 | 54.2 s | 401,141 |
+| whatthepatch | 3 | 70 | 51.6 s | 720,926 |
+| humanize | 3 | 89 | 57.5 s | 1,092,457 |
+| tenacity | 3 | 92 | 89.4 s | 1,276,221 |
+| jinja | 1 | 107 | 133.5 s | 2,651,051 |
+| click | 3 | 166 | 149.0 s | 3,330,048 |
+
+Overall median 68.4 s, max peak RSS 501.0 MB, 26,141,274 tokens in total.
+
+**Caveats:**
+- n=3 per repo. `summarize` flags python-dotenv and tenacity for
+  cv > 0.25, so don't quote their latencies on their own.
+- Most input tokens are re-sent conversation history. The agent sends
+  the whole transcript every turn, so input grows roughly quadratically with
+  iterations. DeepSeek served 82.0% of input tokens from cache (sum of
+  `cached_tokens` / sum of `input_tokens` over the 16 clean runs), but the
+  cost is still real.
+- The model runs in thinking mode, so output tokens include reasoning.
+
+### What changed after the baseline
+
+- `edac756`: `MAX_TOKENS` 4096 → 32768 (fixes `truncated`).
+- `a9fdbb8`: when iterations run out, one final call with `tool_choice="none"`
+  asks for the review from what was gathered (fixes `max_iterations`).
 
 ---
 
