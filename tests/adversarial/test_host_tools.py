@@ -129,6 +129,16 @@ def test_search_skips_fifo(layout):
     assert isinstance(result, list), result
 
 
+def test_search_catastrophic_regex_is_cut_off(layout):
+    """(a+)+$ on 'aaaa...b' backtracks ~2^n steps. Python's re has no timeout,
+    so without a bound this pins a core for longer than the review lasts."""
+    (layout["repo"] / "bait.txt").write_text("a" * 40 + "b\n")
+    t0 = time.monotonic()
+    result = call("search_pattern", pattern="(a+)+$", path=str(layout["repo"]))
+    assert str(result).startswith("ERROR"), result
+    assert time.monotonic() - t0 < 15
+
+
 def test_search_invalid_regex(layout):
     assert str(call("search_pattern", pattern="(", path=str(layout["repo"]))).startswith("ERROR")
 
