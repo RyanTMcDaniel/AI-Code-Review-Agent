@@ -128,6 +128,20 @@ def docker_argv(name: str, repo_root: str, cmd: list[str], workdir: str,
     ]
 
 
+def resolve_in_repo(host_path: str, repo_root: str) -> str:
+    """Resolve host_path and require the result to stay inside repo_root.
+
+    realpath follows every symlink and collapses `..` first, so a link inside
+    the repo pointing out of it is judged by where it lands, not by its name.
+    Returns the resolved path; raises ValueError if it escapes.
+    """
+    root = os.path.realpath(repo_root)
+    p = os.path.realpath(host_path)
+    if p != root and not p.startswith(root + os.sep):
+        raise ValueError(f"path escapes the reviewed repo: {host_path}")
+    return p
+
+
 def to_container_path(host_path: str, repo_root: str) -> str:
     """Translate a host path under repo_root into its /repo path.
 
@@ -135,9 +149,7 @@ def to_container_path(host_path: str, repo_root: str) -> str:
     model could ask run_file to execute any .py file on the host.
     """
     root = os.path.realpath(repo_root)
-    p = os.path.realpath(host_path)
-    if p != root and not p.startswith(root + os.sep):
-        raise ValueError(f"path escapes the reviewed repo: {host_path}")
+    p = resolve_in_repo(host_path, root)
     rel = os.path.relpath(p, root)
     return REPO_MOUNT if rel == "." else f"{REPO_MOUNT}/{rel}"
 
