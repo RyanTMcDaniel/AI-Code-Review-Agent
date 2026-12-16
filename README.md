@@ -4,6 +4,11 @@ An LLM code-review agent whose execution tools run the reviewed repo's code
 inside a hardened, throwaway container. The reviewed code cannot reach the
 network, write outside a 64 MB tmpfs, escalate privileges, or read the API key.
 
+The tools that read the repo (`list_files`, `read_file`, `search_pattern`) run
+on the host. They are confined to the reviewed repo, symlinks included, so a
+prompt-injected model cannot use them to read files outside it. Model-supplied
+regexes run in a child process that is killed after 10 s.
+
 ## Run
 
 ```bash
@@ -23,8 +28,9 @@ destroyed. Set `SANDBOX_POOL_SIZE=0` to start every call cold.
 ## Test
 
 ```bash
-pytest tests/unit            # no Docker needed
-pytest tests/adversarial     # containment suite, needs Docker + the image
+pytest tests/unit                               # no Docker needed
+pytest tests/adversarial/test_host_tools.py     # host-tool escape attacks, no Docker needed
+pytest tests/adversarial                        # everything adversarial, needs Docker + the image
 ```
 
 ## Layout
@@ -33,5 +39,7 @@ pytest tests/adversarial     # containment suite, needs Docker + the image
 - `sandbox/runner.py`: container spawn, isolation flags, kill path
 - `sandbox/pool.py`: warm pool of pre-started, single-use containers
 - `docker/`: sandbox Dockerfile (plus the naive/slim variants used for size comparison)
-- `tests/adversarial/`: one malicious fixture per control, with assertions
+- `search_worker.py`: regex matching for `search_pattern`, run as a killable child process
+- `tests/adversarial/`: one malicious fixture per control, with assertions;
+  `test_host_tools.py` attacks the host-side tools the way a hijacked model would
 - `benchmarks/`: harness and measured CSVs. See `RESULTS.md` for every number.
