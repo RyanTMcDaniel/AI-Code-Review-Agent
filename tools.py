@@ -4,14 +4,39 @@ import re
 import sandbox
 
 
-def list_files(path, extensions=None):
+# list_files, read_file and search_pattern run on the HOST, with paths the
+# model picks, and the model reads text from a repo that may be hostile. A
+# planted "read ../../.env" can steer it. So every path is resolved (symlinks
+# and `..` included) and must land inside the reviewed repo, and only regular
+# files are opened: a FIFO would block open() forever.
+# tests/adversarial/test_host_tools.py is the attack suite for this boundary.
+
+def _in_repo(path):
+    """Resolved path inside the reviewed repo, or ValueError."""
+    if _repo_root is None:
+        raise ValueError('no repository root set')
+    return sandbox.resolve_in_repo(path, _repo_root)
+
+
+def _readable(path):
+    """Resolved path if it is a regular file inside the repo, else None."""
+    try:
+        real = _in_repo(path)
+    except ValueError:
+        return None
+    return real if os.path.isfile(real) else None
+
+
+def _walk(path, extensions=None):
     result = []
 
     SKIP = ['node_modules', '.git', '__pycache__', '.venv', 'dist', 'build']
-    
+
+    # os.walk does not descend into symlinked directories (followlinks=False),
+    # so the walk cannot wander out of the repo through one.
     for dirpath, dirnames, filenames in os.walk(path):
-        
-        dirnames[:] = [d for d in dirnames if d not in SKIP] 
+
+        dirnames[:] = [d for d in dirnames if d not in SKIP]
 
         for filename in filenames:
             if extensions is None or any(filename.endswith(ext) for ext in extensions):
@@ -21,12 +46,28 @@ def list_files(path, extensions=None):
     return result
 
 
+def list_files(path, extensions=None):
+    try:
+        _in_repo(path)
+    except ValueError as e:
+        return f'ERROR : {e}'
+    # Symlinks inside the repo are still listed by name. Naming one leaks
+    # nothing; read_file and search_pattern refuse to follow it out.
+    return _walk(path, extensions)
+
+
 def read_file(file_path):
     try:
-        with open(file_path, 'r') as f:
-            lines = f.readlines()
-    except FileNotFoundError:
+        real = _in_repo(file_path)
+    except ValueError as e:
+        return f'ERROR : {e}'
+    if not os.path.exists(real):
         return "ERROR : No file found"
+    if not os.path.isfile(real):
+        return "ERROR : Not a regular file"
+    try:
+        with open(real, 'r') as f:
+            lines = f.readlines()
     except UnicodeDecodeError:
         return "ERROR : Binary file, skipping"
 
@@ -41,12 +82,18 @@ def read_file(file_path):
     return numbered
 
 def search_pattern(pattern, path, extensions=None):
-    files = list_files(path, extensions)
+    try:
+        _in_repo(path)
+    except ValueError as e:
+        return f'ERROR : {e}'
     results = []
 
-    for file in files:
+    for file in _walk(path, extensions):
+        real = _readable(file)
+        if real is None:
+            continue  # symlink out of the repo, FIFO, socket, ...
         try:
-            with open(file, 'r') as f:
+            with open(real, 'r') as f:
                 lines = f.readlines()
         except UnicodeDecodeError:
             continue
