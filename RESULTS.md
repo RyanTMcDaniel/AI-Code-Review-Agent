@@ -498,5 +498,20 @@ to choose from, and the cause is never more than two calls away.
   how each version behaves, not how often such bugs happen.
 - Nobody knows which of the real commits broke a caller, so those numbers are
   about size only.
-- Whether looking at fewer functions costs findings needs the model:
-  `python evals/compare.py --runs 1`.
+
+### With the model: no difference in bugs found
+
+40 reviews, one per edit and version, `deepseek-v4-flash`. Data: `benchmarks/graph_compare.csv`. Tokens and seconds are means per review. "Other claims" are BUG or SECURITY findings that are not the planted bug. Nobody has checked whether they are real.
+
+| Version | Bugs found | Other claims, 8 buggy edits | Other claims, 2 harmless edits | Input tokens | Output tokens | Seconds |
+|---|---|---|---|---|---|---|
+| Full review | 8 of 8 | 97 | 32 | 47,405 | 11,841 | 47.7 |
+| Edited only | 8 of 8 | 13 | 5 | 46,781 | 4,676 | 21.6 |
+| Text search | 8 of 8 | 10 | 9 | 36,613 | 5,300 | 23.0 |
+| Graph | 8 of 8 | 10 | 10 | 38,852 | 4,955 | 21.6 |
+
+**Limiting a review to changed code helped. The graph did not find more than the simpler ways of limiting it.** Any limited review took about half the time of a full one and made far fewer other claims.
+
+"Edited only" was given the function that breaks for 1 of 8 bugs and still found all 8. Its prompt tells the model to read callers when it needs to, and `depot` is small enough for the model to find them itself. So this eval is too easy to separate the versions. A larger repo, or a version of the prompt that does not mention callers, would be a harder test.
+
+One run per edit on one small repo. Small differences here are noise.
