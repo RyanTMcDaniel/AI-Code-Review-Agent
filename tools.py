@@ -59,7 +59,10 @@ def list_files(path, extensions=None):
     return _walk(path, extensions)
 
 
-def read_file(file_path):
+READ_WINDOW = 500  # lines per read_file call
+
+
+def read_file(file_path, start_line=1):
     try:
         real = _in_repo(file_path)
     except ValueError as e:
@@ -74,15 +77,23 @@ def read_file(file_path):
     except UnicodeDecodeError:
         return "ERROR : Binary file, skipping"
 
+    if not lines:
+        return '(empty file)'
+    total = len(lines)
+    if not isinstance(start_line, int) or not 1 <= start_line <= total:
+        return f'ERROR : start_line must be a whole number from 1 to {total}'
 
-    numbered = ''
-    for i, line in enumerate(lines, start=1):
-        if i >= 500:
-            numbered += '...truncating at 500 lines'
-            break
-        numbered += f'{i}: {line}'
+    end = min(start_line + READ_WINDOW - 1, total)
+    numbered = ''.join(f'{i}: {lines[i - 1]}' for i in range(start_line, end + 1))
+    if start_line == 1 and end == total:
+        return numbered
+    # Say what is missing. Without this the model cannot tell a long file from
+    # a short one and reviews the first window as if it were the whole file.
+    note = f'[lines {start_line}-{end} of {total}'
+    if end < total:
+        note += f'; call read_file again with start_line={end + 1} for more'
+    return f'{note}]\n{numbered}'
 
-    return numbered
 
 SEARCH_WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'search_worker.py')
 SEARCH_TIMEOUT_S = 10
@@ -272,13 +283,17 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Reads a file and returns its contents with line numbers. Use to inspect specific files after identifying them with list_files.",
+            "description": "Reads up to 500 lines of a file and returns them with line numbers. If the file is longer, the first line of the result gives the total length and the start_line for the next part. Use to inspect specific files after identifying them with list_files.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "file_path": {
                         "type": "string",
                         "description": "The full path to the file to read"
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "First line to return, counted from 1. Defaults to 1."
                     }
                 },
                 "required": ["file_path"]

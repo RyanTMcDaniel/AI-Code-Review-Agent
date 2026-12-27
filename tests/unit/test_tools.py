@@ -24,3 +24,40 @@ def test_capped_run_tells_the_model_why(tmp_path, monkeypatch, tool):
         "x" * 1_000_000, "", None, False, "box", output_capped=True))
     out = tools.dispatch_tool(tool, {"file_path": str(f)})
     assert "too much output" in out and len(out) < 1000
+
+
+@pytest.fixture
+def read(tmp_path, monkeypatch):
+    """Write n lines to a file in a repo, then read_file it."""
+    monkeypatch.setattr(tools, "_repo_root", str(tmp_path))
+
+    def _read(n, **args):
+        f = tmp_path / "big.py"
+        f.write_text("".join(f"x{i}\n" for i in range(1, n + 1)))
+        return tools.dispatch_tool("read_file", {"file_path": str(f), **args})
+    return _read
+
+
+def test_read_file_reaches_every_line(read):
+    first = read(1200)
+    assert first.startswith("[lines 1-500 of 1200; call read_file again with start_line=501")
+    assert "\n500: x500\n" in first and "501: x501" not in first
+    second = read(1200, start_line=501)
+    assert "\n501: x501\n" in second and "\n1000: x1000\n" in second
+    last = read(1200, start_line=1001)
+    assert last.startswith("[lines 1001-1200 of 1200]\n") and last.endswith("1200: x1200\n")
+
+
+@pytest.mark.parametrize("n", [1, 499, 500])
+def test_read_file_returns_a_short_file_whole(read, n):
+    out = read(n)
+    assert out.startswith("1: x1\n") and out.endswith(f"{n}: x{n}\n")
+
+
+@pytest.mark.parametrize("start", [0, -5, 11, "abc", None])
+def test_read_file_rejects_a_bad_start(read, start):
+    assert "from 1 to 10" in read(10, start_line=start)
+
+
+def test_read_file_empty(read):
+    assert read(0) == "(empty file)"
