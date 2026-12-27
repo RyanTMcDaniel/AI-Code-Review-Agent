@@ -28,6 +28,20 @@ Each review keeps one sandbox container pre-started (a warm pool, see
 `sandbox/pool.py`). Every container still runs a single command and is
 destroyed. Set `SANDBOX_POOL_SIZE=0` to start every call cold.
 
+### Review only what changed
+
+```bash
+python main.py --repo /path/to/repo --incremental
+```
+
+The first run reviews everything and saves the result. Later runs map the repo
+into a graph (functions are nodes, calls are edges) and review only functions
+that changed and the functions that call them. Earlier findings on other code
+are carried over and labelled. Each new bug comes with the change that probably
+caused it and the functions that depend on it. `--reset` reviews everything
+again, which is worth doing now and then: a bug missed once stays missed until
+its code changes. Python only. [How it works](graph/README.md).
+
 ## Test
 
 ```bash
@@ -46,14 +60,25 @@ grades the reviews (needs Docker and an API key, and spends API credit):
 python evals/run.py --runs 3
 ```
 
+`evals/compare.py` asks a harder question: ten edits to `evals/depot`, most of
+which break a function they do not touch. It compares a full review, the edited
+functions alone, a text search for callers, and the graph.
+
+```bash
+python evals/compare.py --scopes    # which functions each one looks at, free
+python evals/compare.py --runs 1    # the reviews themselves, spends API credit
+```
+
 ## Layout
 
 - `agent.py`, `tools.py`, `prompts.py`, `main.py`: the agent loop and its tools
 - `sandbox/runner.py`: container spawn, isolation flags, kill path
 - `sandbox/pool.py`: warm pool of pre-started, single-use containers
+- `incremental.py`, `graph/`: the function graph and reviews of only what changed
 - `docker/`: sandbox Dockerfile (plus the naive/slim variants used for size comparison)
 - `search_worker.py`: regex matching for `search_pattern`, run as a killable child process
 - `tests/adversarial/`: one malicious fixture per control, with assertions;
   `test_host_tools.py` attacks the host-side tools the way a hijacked model would
-- `evals/`: planted-bug eval: the target package, answer key, runner and grader
+- `evals/`: planted-bug eval (`shopkit`, `run.py`, `grade.py`) and the edit
+  comparison (`depot`, `changes.json`, `compare.py`)
 - `benchmarks/`: harness and measured CSVs. See `RESULTS.md` for every number.

@@ -437,3 +437,66 @@ the container is gone.
   setup the rest of this file describes.
 - `search_pattern` results still have no size cap.
 - Pool latency was not re-measured after this change.
+
+---
+
+## Phase 3b: does a function graph make reruns better?
+
+**Date:** 2026-12-27 · **Data:** `benchmarks/graph_size.csv`,
+`benchmarks/graph_scope.csv`, `benchmarks/graph_edge_sample.csv` ·
+**Scripts:** `benchmarks/graph_scope.py`, `evals/compare.py --scopes`
+
+Everything in this section is measured without the model. It says which
+functions a rerun would look at, not which bugs a review finds.
+
+### How much of the graph can be trusted
+
+On eight fixtures at their pinned SHAs the parser found 2,218 edges outside the
+tests and left 1,301 calls unresolved. 40 edges picked at random (fixed seed)
+were read against the source, and all 40 were right. That check was made by
+Claude, not by a second person, and it only covers edges that were drawn. It
+says nothing about edges that are missing.
+
+### How much a rerun looks at
+
+The last 60 commits per repo that changed a function outside the tests. Median /
+90th percentile of functions reviewed:
+
+| Repo | Edited only | Graph, known callers | Graph, with possible callers | Search for `name(` | Search for the name |
+|---|---|---|---|---|---|
+| click | 2 / 10 | 4 / 38 | 4 / 49 | 6 / 57 | 8.5 / 64 |
+| httpx | 2 / 19 | 3 / 24 | 4 / 37 | 6 / 66 | 6 / 146 |
+| flask | 1 / 8 | 2 / 11 | 3 / 13 | 3 / 12 | 4 / 28 |
+
+The graph looks at fewer functions than a text search on click and httpx, and
+the same number as the stricter search on flask. The gap is widest on large
+commits.
+
+### Does it look at the right ones
+
+Ten edits to `evals/depot`. Eight break something, two are harmless. "Reached"
+means the function that breaks is among those reviewed.
+
+| Version | Reached | Functions reviewed, all ten edits |
+|---|---|---|
+| Edited only | 1 of 8 | 10 |
+| Search for the name | 7 of 8 | 21 |
+| Graph | 7 of 8 | 22 |
+
+**This is a tie between the graph and a text search.** They miss different
+edits. The search misses a function imported under another name. The graph
+misses a break two calls away. The search only catches that one by luck: the
+word "recent" is in a docstring.
+
+The trace ranks the real cause first for all nine places that break, with two
+harmless edits present as decoys. That is an easy test: at most three changes
+to choose from, and the cause is never more than two calls away.
+
+### Caveats
+
+- `depot` and its edits were written by the same author as the graph. They show
+  how each version behaves, not how often such bugs happen.
+- Nobody knows which of the real commits broke a caller, so those numbers are
+  about size only.
+- Whether looking at fewer functions costs findings needs the model:
+  `python evals/compare.py --runs 1`.

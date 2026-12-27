@@ -37,6 +37,7 @@ deliverable exists as a committed file.
 | **1** | Containerize one review (badly) | Dockerfile, multi-stage, `.dockerignore`; image size before/after |
 | **2** | Isolation + adversarial suite | `tests/adversarial/` fixtures, each with a containment assertion |
 | **3** | Warm container pool | p50/p95/p99 cold vs warm at multiple pool sizes, plotted |
+| **3b** | Function graph: rerun reviews only what changed and its callers | `graph/`, `evals/compare.py`, `RESULTS.md` entry |
 | **4** | Postgres job queue + workers | at-least-once semantics, lease expiry, dead-letter, failure-injection tests |
 | **5** | Compose + CI + deploy | `docker compose up` on a clean box; CI gates on the containment suite |
 
@@ -76,6 +77,7 @@ sandbox-flavored theater.
 ```
 benchmarks/     harness.py, adapter.py, fixtures.json, baseline.csv, README.md
 reviewer/       the agent itself
+graph/          function graph, stale-function check, cause and impact trace
 sandbox/        container spawn, resource limits, kill path, warm pool
 api/            FastAPI job submission
 worker/         queue consumer
