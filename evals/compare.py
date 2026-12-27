@@ -3,6 +3,7 @@
     python evals/compare.py --scopes            # no model: what each version looks at
     python evals/compare.py --runs 1            # reviews every edit with every version
     python evals/compare.py --set click ...     # the same on a real library, 580 functions
+    python evals/compare.py --efforts default low off ...   # and how hard the model thinks
 
 full    the whole repo, as main.py does without --incremental
 edited  only the functions whose code changed
@@ -10,7 +11,8 @@ text    those, plus every function that mentions a changed function's name
 graph   those, plus the callers the graph knows of or cannot rule out
 
 Reviews need Docker, the sandbox image and DEEPSEEK_API_KEY, and spend API
-credit: 10 edits x 4 versions x runs. Every review is kept in evals/results/.
+credit: 10 edits x versions x efforts x runs. Every review is kept in
+evals/results/, and --resume finishes a run that stopped part way.
 """
 
 import argparse
@@ -19,12 +21,13 @@ import os
 import re
 import sys
 import tempfile
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE)]
+import agent  # noqa: E402
 import changes  # noqa: E402
 import incremental  # noqa: E402
 from graph import build, rerun, trace  # noqa: E402
@@ -133,12 +136,16 @@ def show_traces(which):
     print(f"\nReal cause ranked first: {right} of {total}")
 
 
+def saved_as(job):
+    _, version, effort, change_id, run, _ = job
+    return f"{change_id}.{version}.{effort}.{run}"
+
+
 def one(job):
     """Review one edit with one version, in a process of its own."""
-    which, version, change_id, run, out = job
+    which, version, effort, change_id, run, out = job
     from dotenv import load_dotenv
     load_dotenv(HERE.parent / ".env", override=False)
-    import agent
 
     change = next(c for c in changes.load(which) if c["id"] == change_id)
     before = unedited(which)
@@ -152,34 +159,38 @@ def one(job):
         shown = graph if version == "graph" else {**graph, "edges": []}
         request = None if asked is None else incremental.request_for(repo, shown, asked)
         try:
-            review, stats = agent.run_agent(repo, request)
+            review, stats = agent.run_agent(repo, request, effort)
         except Exception as e:
             # Some API errors cannot be pickled back to the parent, which hides them.
             raise RuntimeError(f"{type(e).__name__}: {e}") from None
     found, others = changes.grade(review, change, graph["nodes"])
-    name = f"{change_id}.{version}.{run}"
+    name = saved_as(job)
     (Path(out) / f"{name}.md").write_text(review)
-    row = {"set": which, "version": version, "change": change_id, "run": run,
+    row = {"set": which, "version": version, "effort": effort, "change": change_id, "run": run,
            "harmless": bool(change.get("harmless")), "found": found, "other_bugs": len(others),
            "functions": len(asked) if asked is not None else len(graph["nodes"]),
            "usable": incremental.usable(review, stats), "seconds": stats["agent_wall_s"],
-           "llm_calls": stats["llm_calls"], **stats["usage"]}
+           "api_s": round(sum(c["seconds"] for c in stats["calls"]), 3),
+           "tool_s": stats["tool_s"], "llm_calls": stats["llm_calls"], **stats["usage"],
+           "calls": stats["calls"]}
     (Path(out) / f"{name}.json").write_text(json.dumps(row) + "\n")
     return row
 
 
 def summarize(rows):
-    print(f"\n{'version':<9}{'bugs found':>12}{'other bug claims':>18}{'on harmless':>13}"
-          f"{'input tok':>11}{'output tok':>12}{'seconds':>9}{'unusable':>10}")
-    for version in VERSIONS:
-        mine = [r for r in rows if r["version"] == version]
+    # Results saved before --efforts existed used the default.
+    def group(r):
+        return r["version"], r.get("effort", "default")
+
+    print(f"\n{'version':<9}{'effort':<9}{'bugs found':>12}{'other bug claims':>18}"
+          f"{'on harmless':>13}{'input tok':>11}{'output tok':>12}{'seconds':>9}{'unusable':>10}")
+    for version, effort in sorted({group(r) for r in rows}):
+        mine = [r for r in rows if group(r) == (version, effort)]
         bugs = [r for r in mine if not r["harmless"]]
-        if not mine:
-            continue
 
         def mean(key):
             return sum(r[key] for r in mine) / len(mine)
-        print(f"{version:<9}{sum(r['found'] for r in bugs):>5} of {len(bugs):<4}"
+        print(f"{version:<9}{effort:<9}{sum(r['found'] for r in bugs):>5} of {len(bugs):<4}"
               f"{sum(r['other_bugs'] for r in bugs):>18}"
               f"{sum(r['other_bugs'] for r in mine if r['harmless']):>13}"
               f"{mean('input_tokens'):>11.0f}{mean('output_tokens'):>12.0f}"
@@ -187,7 +198,31 @@ def summarize(rows):
     print("\nMissed:")
     for r in rows:
         if not r["harmless"] and not r["found"]:
-            print(f"  {r['version']:<8}{r['change']} (run {r['run']})")
+            print(f"  {r['version']:<8}{group(r)[1]:<9}{r['change']} (run {r['run']})")
+
+
+def run_all(jobs, parallel):
+    """Review every job. One failed review does not lose the rest, but an empty
+    balance stops the run, since every later call would fail the same way.
+    Returns whether every job finished."""
+    failed = 0
+    with ProcessPoolExecutor(parallel) as pool:
+        waiting = {pool.submit(one, job): job for job in jobs}
+        for n, future in enumerate(as_completed(waiting), start=1):
+            name = saved_as(waiting[future])
+            try:
+                row = future.result()
+            except Exception as e:
+                failed += 1
+                print(f"{n}/{len(jobs)} {name}: FAILED {e}", flush=True)
+                if "Insufficient Balance" in str(e):
+                    # Leave the loop too: as_completed never yields cancelled jobs.
+                    pool.shutdown(cancel_futures=True)
+                    break
+                continue
+            print(f"{n}/{len(jobs)} {name}: {'found' if row['found'] else '-'} "
+                  f"{row['seconds']:.0f}s", flush=True)
+    return failed == 0
 
 
 def main():
@@ -196,6 +231,8 @@ def main():
     parser.add_argument("--set", choices=changes.SETS, default="depot")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--versions", nargs="+", choices=VERSIONS, default=VERSIONS)
+    parser.add_argument("--efforts", nargs="+", choices=agent.EFFORTS, default=["default"])
+    parser.add_argument("--resume", metavar="DIR", help="only run what DIR does not have yet")
     parser.add_argument("--parallel", type=int, default=3)
     parser.add_argument("--regrade", metavar="DIR", help="summarize saved results again")
     args = parser.parse_args()
@@ -210,18 +247,18 @@ def main():
     if not sandbox.docker_available():
         sys.exit("Docker is not running. Start it first, or run_file and run_tests will fail.")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    out = HERE / "results" / f"compare-{args.set}-{stamp}"
-    out.mkdir(parents=True)
-    which = args.set
-    jobs = [(which, v, c["id"], run, str(out)) for run in range(1, args.runs + 1)
-            for c in changes.load(which) for v in args.versions]
-    rows = []
-    with ProcessPoolExecutor(args.parallel) as pool:
-        for row in pool.map(one, jobs):
-            rows.append(row)
-            print(f"{len(rows)}/{len(jobs)} {row['change']} {row['version']}: "
-                  f"{'found' if row['found'] else '-'}", flush=True)
-    summarize(rows)
+    out = Path(args.resume) if args.resume else HERE / "results" / f"compare-{args.set}-{stamp}"
+    out.mkdir(parents=True, exist_ok=bool(args.resume))
+    # Versions and efforts are innermost, so a slow hour at the provider hits all of them.
+    jobs = [(args.set, v, e, c["id"], run, str(out)) for run in range(1, args.runs + 1)
+            for c in changes.load(args.set) for v in args.versions for e in args.efforts]
+    jobs = [j for j in jobs if not (out / f"{saved_as(j)}.json").exists()]
+    finished = run_all(jobs, args.parallel)
+    rows = [json.loads(p.read_text()) for p in sorted(out.glob("*.json"))]
+    if rows:
+        summarize(rows)
+    if not finished:
+        print(f"\nNot every review finished. Finish with the same command plus --resume {out}")
     print(f"\nReviews are in {out}")
 
 
