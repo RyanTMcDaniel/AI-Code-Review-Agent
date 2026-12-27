@@ -11,17 +11,16 @@ found something real that was not planted, so a person has to read those.
 """
 
 import json
-import re
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).parent
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from findings import parse_findings  # noqa: E402
+
 REPO = HERE / "shopkit"
 KEY = HERE / "planted_bugs.json"
 TOLERANCE = 5
-
-# The header format SYSTEM_PROMPT demands: **[CATEGORY] file.py line N**
-HEADER = re.compile(r"^\s*\*\*\[([A-Z]+)\]\s*(.+?)\*\*", re.MULTILINE)
 
 
 def load_bugs():
@@ -36,26 +35,10 @@ def load_bugs():
     return bugs
 
 
-def parse_findings(review):
-    """[{title, file, spans, text}] for every issue header in a review."""
-    review = review.split("\n## Suggestions")[0]
-    headers = list(HEADER.finditer(review))
-    findings = []
-    for i, h in enumerate(headers):
-        end = headers[i + 1].start() if i + 1 < len(headers) else len(review)
-        where = re.search(r"([\w./-]+\.\w+)(.*)", h.group(2))
-        spans = [(int(a), int(b or a)) for a, b in
-                 re.findall(r"(\d+)(?:\s*[-\u2013]\s*(\d+))?", where.group(2))] if where else []
-        findings.append({"title": f"[{h.group(1)}] {h.group(2)}",
-                         "file": Path(where.group(1)).name if where else None,
-                         "spans": spans, "text": review[h.start():end].lower()})
-    return findings
-
-
 def matches(finding, bug):
     return (finding["file"] == bug["file"]
             and any(a - TOLERANCE <= bug["line"] <= b + TOLERANCE for a, b in finding["spans"])
-            and any(k in finding["text"] for k in bug["keywords"]))
+            and any(k in finding["text"].lower() for k in bug["keywords"]))
 
 
 def grade(review, bugs):
