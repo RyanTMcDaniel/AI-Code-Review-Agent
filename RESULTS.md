@@ -440,6 +440,32 @@ the container is gone.
 
 ---
 
+## Follow-up 3: three ways a review could fail badly
+
+**Date:** 2026-12-27 · **Tests:** `tests/unit/test_failures.py`,
+`tests/unit/test_tools.py`
+
+Found by running the agent loop with a scripted model in place of the API.
+
+- **One bad tool call ended the review.** The loop caught only `TypeError`. A
+  number as the path to `run_file`, or a file `read_file` may not open, raised
+  something else, and everything gathered so far was lost. Every tool error now
+  goes back to the model as text.
+- **No review still exited 0.** An empty reply was saved as a report and the
+  process reported success. That is how the Phase 0 baseline hid 16 failed runs.
+  Empty and cut-off replies now exit 1, set `error` in the stats, and are marked
+  as failed at the top of the report.
+- **Search results had no size limit.** A result is now capped at 20,000
+  characters. The model is told how many matches there were in total.
+
+### Caveats
+
+- **Not re-run with the real model.** The effect of the search cap on findings,
+  tokens and time is unmeasured. All reviews measured in this file ran without it.
+- `list_files` still has no size cap.
+
+---
+
 ## Phase 3b: does a function graph make reruns better?
 
 **Date:** 2026-12-27 · **Data:** `benchmarks/graph_size.csv`,

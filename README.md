@@ -28,6 +28,9 @@ Each review keeps one sandbox container pre-started (a warm pool, see
 `sandbox/pool.py`). Every container still runs a single command and is
 destroyed. Set `SANDBOX_POOL_SIZE=0` to start every call cold.
 
+If the model returns nothing, or its answer is cut off, the command exits with
+code 1 and the report says at the top that it is not a finished review.
+
 ### Review only what changed
 
 ```bash
