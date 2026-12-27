@@ -151,7 +151,11 @@ def one(job):
         # Only the graph version may tell the model who calls what.
         shown = graph if version == "graph" else {**graph, "edges": []}
         request = None if asked is None else incremental.request_for(repo, shown, asked)
-        review, stats = agent.run_agent(repo, request)
+        try:
+            review, stats = agent.run_agent(repo, request)
+        except Exception as e:
+            # Some API errors cannot be pickled back to the parent, which hides them.
+            raise RuntimeError(f"{type(e).__name__}: {e}") from None
     found, others = changes.grade(review, change, graph["nodes"])
     name = f"{change_id}.{version}.{run}"
     (Path(out) / f"{name}.md").write_text(review)

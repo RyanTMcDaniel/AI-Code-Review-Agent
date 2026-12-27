@@ -443,11 +443,13 @@ the container is gone.
 ## Phase 3b: does a function graph make reruns better?
 
 **Date:** 2026-12-27 · **Data:** `benchmarks/graph_size.csv`,
-`benchmarks/graph_scope.csv`, `benchmarks/graph_edge_sample.csv` ·
-**Scripts:** `benchmarks/graph_scope.py`, `evals/compare.py --scopes`
+`benchmarks/graph_scope.csv`, `benchmarks/graph_edge_sample.csv`,
+`benchmarks/graph_compare.csv`, `benchmarks/graph_compare_click.csv` ·
+**Scripts:** `benchmarks/graph_scope.py`, `evals/compare.py`
 
-Everything in this section is measured without the model. It says which
-functions a rerun would look at, not which bugs a review finds.
+The first three parts are measured without the model. They say which functions
+a rerun would look at, not which bugs a review finds. The comparisons with the
+model come after them.
 
 ### How much of the graph can be trusted
 
@@ -499,7 +501,7 @@ to choose from, and the cause is never more than two calls away.
 - Nobody knows which of the real commits broke a caller, so those numbers are
   about size only.
 
-### With the model: no difference in bugs found
+### With the model, on depot: no difference in bugs found
 
 40 reviews, one per edit and version, `deepseek-v4-flash`. Data: `benchmarks/graph_compare.csv`. Tokens and seconds are means per review. "Other claims" are BUG or SECURITY findings that are not the planted bug. Nobody has checked whether they are real.
 
@@ -515,3 +517,74 @@ to choose from, and the cause is never more than two calls away.
 "Edited only" was given the function that breaks for 1 of 8 bugs and still found all 8. Its prompt tells the model to read callers when it needs to, and `depot` is small enough for the model to find them itself. So this eval is too easy to separate the versions. A larger repo, or a version of the prompt that does not mention callers, would be a harder test.
 
 One run per edit on one small repo. Small differences here are noise.
+
+### The same comparison on click
+
+**Date:** 2026-12-27 · **Data:** `benchmarks/graph_compare_click.csv` ·
+**Measured at:** `3e32a63` ·
+**Script:** `python evals/compare.py --set click --runs 2 --parallel 4`
+
+click at its pinned SHA has 612 functions and files outside the tests. Ten edits
+in `evals/changes_click.json`: eight break something, two are harmless. Each
+version reviewed each edit twice. So "of 16" is 8 bugs reviewed twice, not 16
+different bugs. The means are over those 16 reviews.
+
+| Version | Found, graded by the script | Found, after reading them | Mean input tokens | Mean output tokens | Mean seconds | Other claims |
+|---|---|---|---|---|---|---|
+| Full review | 6 of 16 | 5 of 16 | 1,304,935 | 20,728 | 89.5 | 155 |
+| Edited only | 15 of 16 | 15 of 16 | 857,560 | 14,344 | 65.3 | 32 |
+| Text search | 16 of 16 | 14 of 16 | 995,545 | 17,144 | 77.0 | 29 |
+| Graph | 16 of 16 | 14 of 16 | 932,814 | 16,297 | 73.6 | 41 |
+
+**Telling the reviewer what changed is what helped. The graph did not beat a
+text search (14 and 14), and neither beat reviewing the edited functions alone
+(15).** A gap of one review is within noise.
+
+Against the full review, the graph version used 28.5% fewer input tokens, 21.4%
+fewer output tokens and 17.7% less time. Edited only used 34.3%, 30.8% and 27.0%
+less.
+
+**The script's grades were too generous.** It accepts a keyword near the right
+function. Claude read the matching findings of all 53 reviews graded "found",
+and all 11 graded "not found". Five of the 53 do not describe the planted bug:
+
+- `join-options-order`, graph, run 1 and text, run 1: both say the swapped
+  return value still agrees with its caller. It does not.
+- `join-options-order`, graph, run 2: reports the swap as a risk for outside
+  code, but says the caller inside click is fine.
+- `resolve-returns-none`, text, run 2: reports the crash at other callers, but
+  says the one in the answer key handles it.
+- `source-as-text`, full, run 2: the match is a remark about complexity.
+
+The CSV keeps the script's grades. Two full reviews graded "not found" also
+report the `resolve-returns-none` crash at a different caller. Counting every
+review that reports the edit itself as a bug but names a different place that
+breaks gives full 7, edited 15, text 15 and graph 15.
+
+Caveats:
+
+- The limited versions are told where to look. This measures reviewing a change,
+  not reviewing a whole repo.
+- All 18 full reviews used up their 20 rounds and were made to answer. So did 8
+  of 18 graph, 8 of 18 text and 2 of 18 edited-only reviews. The full review may
+  find more with a larger budget. This is worked out from `llm_calls`: 21 calls
+  only happen when the final answer is forced.
+- 72 of 80 reviews finished. An API error ended the run. The missing eight are
+  the second run of the two harmless edits.
+- Nobody has checked whether the other claims are real.
+- The edits were written by the author of the graph.
+- `depot` (31 functions) showed no difference: every version found 8 of 8. Those
+  grades come from the same kind of script and were not read by hand.
+
+**Which model this was.** The code asks for `deepseek-v4-flash`. The provider
+has routed that name to V4.1 Flash since 2026-09-10, and released newer versions
+of it on 2026-10-17 and 2026-12-14 (https://api-docs.deepseek.com/updates/). A
+test call on the day of this run named the model `deepseek-flash`. So numbers
+measured on different dates are not comparable, even with the same model string.
+
+### Planted bugs in shopkit
+
+`evals/shopkit` is a small repo written for this test, with ten planted bugs.
+Full reviews found 10 of 10 in 3 of 3 runs, on 2026-12-27, as graded by
+`evals/grade.py`. Data: `benchmarks/planted_bugs.csv`. The other findings were not
+checked. This is the same ten bugs three times, in an easy repo.
