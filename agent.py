@@ -21,6 +21,15 @@ BASE_URL = "https://api.deepseek.com"
 MAX_TOKENS = 32768
 MAX_ITERATIONS = 20
 
+# How hard the model thinks before it answers. "default" sends nothing, which
+# DeepSeek documents as thinking on, at effort "high".
+# https://api-docs.deepseek.com/guides/thinking_mode
+EFFORTS = {
+    "default": {},
+    "low": {"reasoning_effort": "low"},
+    "off": {"extra_body": {"thinking": {"type": "disabled"}}},
+}
+
 # The output format demanded by SYSTEM_PROMPT: **[CATEGORY] file.py line N**
 FINDING_RE = re.compile(
     r"^\s*\*\*\[(BUG|PERFORMANCE|SECURITY|STYLE|MAINTAINABILITY)\]",
@@ -88,6 +97,11 @@ def new_stats():
         "max_iterations_hit": False,
         "findings_count": 0,
         "agent_wall_s": 0.0,
+        "effort": "default",
+        # One entry per API call, and the time spent in tools between them.
+        # Together they say where a review's wall time went.
+        "calls": [],
+        "tool_s": 0.0,
     }
 
 
@@ -115,6 +129,28 @@ def _accumulate_usage(stats, response):
         stats["usage"][key] += getattr(usage, wire_name, 0) or 0
 
 
+def _call(client, stats, **request):
+    """One API call, timed. The time includes any retries the SDK makes."""
+    t0 = time.perf_counter()
+    response = client.chat.completions.create(
+        model=MODEL, max_tokens=MAX_TOKENS, tools=TOOLS,
+        **EFFORTS[stats["effort"]], **request)
+    seconds = round(time.perf_counter() - t0, 3)
+    stats["llm_calls"] += 1
+    _accumulate_usage(stats, response)
+    usage = getattr(response, "usage", None)
+    details = getattr(usage, "completion_tokens_details", None)
+    stats["calls"].append({
+        "seconds": seconds,
+        "input_tokens": getattr(usage, "prompt_tokens", None),
+        "output_tokens": getattr(usage, "completion_tokens", None),
+        # None means the API did not say, which is not the same as 0.
+        "reasoning_tokens": getattr(details, "reasoning_tokens", None),
+        "served_model": getattr(response, "model", None),
+    })
+    return response
+
+
 def _parse_tool_arguments(raw):
     """OpenAI hands back tool arguments as a JSON *string*, not a dict.
 
@@ -133,20 +169,21 @@ def _parse_tool_arguments(raw):
     return args, None
 
 
-def run_agent(repo_path, request=None):
+def run_agent(repo_path, request=None, effort="default"):
     """Run one review. Returns (review_text, stats).
 
     request replaces the default "review this repository" message. incremental.py
-    uses it to limit a review to some functions.
+    uses it to limit a review to some functions. effort is a key of EFFORTS.
     """
     try:
-        return _review(repo_path, request)
+        return _review(repo_path, request, effort)
     finally:
         close_sandbox()  # stop the review's parked sandbox containers
 
 
-def _review(repo_path, request):
+def _review(repo_path, request, effort):
     stats = new_stats()
+    stats["effort"] = effort
     t0 = time.perf_counter()
     set_repo_root(repo_path)
     client = get_client()
@@ -163,6 +200,7 @@ def _review(repo_path, request):
 
     def finish(text):
         stats["findings_count"] = count_findings(text)
+        stats["tool_s"] = round(stats["tool_s"], 3)
         stats["agent_wall_s"] = round(time.perf_counter() - t0, 3)
         return text, stats
 
@@ -170,14 +208,7 @@ def _review(repo_path, request):
         iteration += 1
         stats["iterations"] = iteration
 
-        response = client.chat.completions.create(
-            model=MODEL,
-            max_tokens=MAX_TOKENS,
-            tools=TOOLS,
-            messages=messages,
-        )
-        stats["llm_calls"] += 1
-        _accumulate_usage(stats, response)
+        response = _call(client, stats, messages=messages)
 
         choice = response.choices[0]
         message = choice.message
@@ -227,11 +258,13 @@ def _review(repo_path, request):
                 stats["tool_arg_parse_errors"] += 1
                 result = f"ERROR : {arg_error}. Received: {tc.function.arguments!r}"
             else:
+                tool_t0 = time.perf_counter()
                 try:
                     result = dispatch_tool(name, args)
                 except TypeError as e:
                     # wrong/missing keys for the tool's signature
                     result = f"ERROR : bad arguments for tool '{name}': {e}"
+                stats["tool_s"] += time.perf_counter() - tool_t0
 
             messages.append({
                 "role": "tool",
@@ -249,15 +282,7 @@ def _review(repo_path, request):
                    "Write the final review now, in the required format, based only "
                    "on what you have already seen.",
     })
-    response = client.chat.completions.create(
-        model=MODEL,
-        max_tokens=MAX_TOKENS,
-        tools=TOOLS,
-        tool_choice="none",
-        messages=messages,
-    )
-    stats["llm_calls"] += 1
-    _accumulate_usage(stats, response)
+    response = _call(client, stats, messages=messages, tool_choice="none")
     choice = response.choices[0]
     stats["finish_reason"] = choice.finish_reason
     return finish(choice.message.content or 'ERROR : Max iterations reached')
