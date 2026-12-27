@@ -396,3 +396,44 @@ suite (`pytest tests`: 40 passed, Docker containment included).
 - **The repo's own secrets are still readable.** This is by design, and
   it is the same as Phase 2 caveat 4. The tools confine reads to the repo,
   and anything in the repo is fair game for the review.
+
+---
+
+## Phase 2 follow-up 2: a command that prints forever hung the review
+
+**Date:** 2026-12-27 · **Tests:** `tests/adversarial/output_flood/`,
+`tests/unit/test_runner.py`
+
+### The hole
+
+The eight attacks all tried to *use* too much or *reach* too far. None tried
+to *send back* too much. A reviewed file containing `while True: print(...)`
+did two things:
+
+- **Warm path (the default): the call never returned.** On timeout the pool
+  ran `docker kill` while its own `docker run` client was still alive with a
+  full output pipe that nobody was reading. `docker kill` blocked behind it,
+  and that call had no timeout of its own.
+- **Cold path: it returned, but unbounded output was held in the agent's
+  memory.** The container's memory limit does not cover that, because the
+  output is stored in the host process.
+
+### The fix
+
+`sandbox/runner.py: collect()` now does the waiting for both paths. It keeps
+reading both streams, stops at 1 MB per stream, and kills the client *before*
+the container. `tools.py` also clips what the model sees to 20,000 characters.
+
+### Before / after
+
+The flood attack is now the ninth in the containment suite and runs on both
+paths. Against the old `sandbox/` code, the warm call was still running when
+the test's 20 s deadline expired. After the fix both paths stop the flood and
+the container is gone.
+
+### Caveats
+
+- The before/after check ran on a Linux Docker host, not the Docker Desktop
+  setup the rest of this file describes.
+- `search_pattern` results still have no size cap.
+- Pool latency was not re-measured after this change.

@@ -9,6 +9,9 @@ on the host. They are confined to the reviewed repo, symlinks included, so a
 prompt-injected model cannot use them to read files outside it. Model-supplied
 regexes run in a child process that is killed after 10 s.
 
+A sandboxed command is killed when it passes its time limit or prints more
+than 1 MB to either output stream.
+
 ## Run
 
 ```bash
@@ -33,6 +36,16 @@ pytest tests/adversarial/test_host_tools.py     # host-tool escape attacks, no D
 pytest tests/adversarial                        # everything adversarial, needs Docker + the image
 ```
 
+## Does it find real bugs?
+
+`evals/shopkit` is a small package with ten bugs planted in it, and
+`evals/planted_bugs.json` is the answer key. This reviews it three times and
+grades the reviews (needs Docker and an API key, and spends API credit):
+
+```bash
+python evals/run.py --runs 3
+```
+
 ## Layout
 
 - `agent.py`, `tools.py`, `prompts.py`, `main.py`: the agent loop and its tools
@@ -42,4 +55,5 @@ pytest tests/adversarial                        # everything adversarial, needs 
 - `search_worker.py`: regex matching for `search_pattern`, run as a killable child process
 - `tests/adversarial/`: one malicious fixture per control, with assertions;
   `test_host_tools.py` attacks the host-side tools the way a hijacked model would
+- `evals/`: planted-bug eval: the target package, answer key, runner and grader
 - `benchmarks/`: harness and measured CSVs. See `RESULTS.md` for every number.
