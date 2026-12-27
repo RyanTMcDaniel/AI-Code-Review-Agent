@@ -1,0 +1,205 @@
+[
+ {
+  "id": "find-returns-none",
+  "cause": "customers.py::find_customer",
+  "symptoms": [
+   "orders.py::place_order"
+  ],
+  "keywords": [
+   "none",
+   "keyerror",
+   "typeerror"
+  ],
+  "what": "find_customer now returns None for an unknown customer. place_order still waits for a KeyError, so it crashes with a TypeError instead of raising OrderError.",
+  "replace": [
+   [
+    "customers.py",
+    "    \"\"\"The customer record. Raises KeyError if there is no such customer.\"\"\"\n    return _customers[customer_id]",
+    "    \"\"\"The customer record, or None if there is no such customer.\"\"\"\n    return _customers.get(customer_id)"
+   ]
+  ]
+ },
+ {
+  "id": "fee-in-dollars",
+  "cause": "delivery.py::delivery_fee",
+  "symptoms": [
+   "orders.py::order_cents"
+  ],
+  "keywords": [
+   "dollar",
+   "unit",
+   "cents"
+  ],
+  "what": "delivery_fee now returns dollars. order_cents still adds it to an amount in cents.",
+  "replace": [
+   [
+    "delivery.py",
+    "    \"\"\"Fee in cents: 450 per parcel, free for goods of 10000 cents or more.\"\"\"",
+    "    \"\"\"Fee in dollars: 4.50 per parcel, free for goods of 10000 cents or more.\"\"\""
+   ],
+   [
+    "delivery.py",
+    "    return 450 * parcel_count(units)",
+    "    return 4.5 * parcel_count(units)"
+   ]
+  ]
+ },
+ {
+  "id": "low-items-list",
+  "cause": "stock.py::low_items",
+  "symptoms": [
+   "reports.py::reorder_list"
+  ],
+  "keywords": [
+   "items()",
+   ".items",
+   "attributeerror",
+   "list"
+  ],
+  "what": "low_items now returns a list of pairs. reorder_list still calls .items() on it.",
+  "replace": [
+   [
+    "stock.py",
+    "    \"\"\"SKUs below minimum, as a dict of SKU to units left.\"\"\"\n    return {sku: units for sku, units in levels.items() if units < minimum}",
+    "    \"\"\"SKUs below minimum, as (SKU, units left) pairs, emptiest first.\"\"\"\n    low = [(sku, units) for sku, units in levels.items() if units < minimum]\n    return sorted(low, key=lambda pair: pair[1])"
+   ]
+  ]
+ },
+ {
+  "id": "blank-is-none",
+  "cause": "amounts.py::parse_cents",
+  "symptoms": [
+   "importer.py::deposits_cents"
+  ],
+  "keywords": [
+   "none",
+   "blank",
+   "typeerror"
+  ],
+  "what": "parse_cents now returns None for a blank field. deposits_cents still sums the results. It calls the function under another name, to_cents.",
+  "replace": [
+   [
+    "amounts.py",
+    "\"\"\"'12.50' as 1250. A blank field counts as 0.\"\"\"",
+    "\"\"\"'12.50' as 1250. A blank field is None, so it is not mistaken for 0.\"\"\""
+   ],
+   [
+    "amounts.py",
+    "        return 0\n",
+    "        return None\n"
+   ]
+  ]
+ },
+ {
+  "id": "take-returns-false",
+  "cause": "stock.py::Stock.take",
+  "symptoms": [
+   "orders.py::ship_line"
+  ],
+  "keywords": [
+   "false",
+   "return value",
+   "ignor",
+   "short"
+  ],
+  "what": "take now returns False when stock is short. ship_line ignores the result and reports the line as shipped.",
+  "replace": [
+   [
+    "stock.py",
+    "        \"\"\"Remove quantity units. Raises ValueError, and removes none, if short.\"\"\"\n        if quantity > self.levels.get(sku, 0):\n            raise ValueError(f\"not enough stock: {sku}\")\n        self.levels[sku] -= quantity\n",
+    "        \"\"\"Remove quantity units. Returns False, and removes none, if short.\"\"\"\n        if quantity > self.levels.get(sku, 0):\n            return False\n        self.levels[sku] -= quantity\n        return True\n"
+   ]
+  ]
+ },
+ {
+  "id": "total-is-a-pair",
+  "cause": "pricing.py::total",
+  "symptoms": [
+   "invoices.py::invoice_text",
+   "orders.py::order_cents"
+  ],
+  "keywords": [
+   "tuple",
+   "pair",
+   "typeerror"
+  ],
+  "what": "total now returns (cents, units). Both callers still treat it as one number.",
+  "replace": [
+   [
+    "pricing.py",
+    "    \"\"\"Sum of all lines, in cents.\"\"\"\n    result = 0\n    for line in lines:\n        result += line_cents(line)\n    return result",
+    "    \"\"\"Sum of all lines, as (cents, units).\"\"\"\n    result = units = 0\n    for line in lines:\n        result += line_cents(line)\n        units += line[\"quantity\"]\n    return result, units"
+   ]
+  ]
+ },
+ {
+  "id": "oldest-first",
+  "cause": "events.py::recent",
+  "symptoms": [
+   "reports.py::headline"
+  ],
+  "keywords": [
+   "oldest",
+   "order",
+   "newest"
+  ],
+  "what": "recent now returns the oldest event first. headline takes the first one as the latest. The two are two calls apart, through activity.",
+  "replace": [
+   [
+    "events.py",
+    "    \"\"\"The last count events, newest first.\"\"\"\n    return _log[::-1][:count]",
+    "    \"\"\"The last count events, oldest first.\"\"\"\n    return _log[max(0, len(_log) - count):]"
+   ]
+  ]
+ },
+ {
+  "id": "percent-as-fraction",
+  "cause": "invoices.py::early_payment_cents",
+  "symptoms": [
+   "invoices.py::early_payment_cents"
+  ],
+  "keywords": [
+   "0.02",
+   "fraction",
+   "0 to 100"
+  ],
+  "what": "early_payment_cents now passes 0.02 to percent_off, which expects 2. The discount all but disappears. The only bug here that sits in the edited function itself.",
+  "replace": [
+   [
+    "invoices.py",
+    "        return percent_off(amount_cents, 2)",
+    "        return percent_off(amount_cents, 0.02)"
+   ]
+  ]
+ },
+ {
+  "id": "harmless-sum",
+  "harmless": true,
+  "cause": "pricing.py::total",
+  "symptoms": [],
+  "keywords": [],
+  "what": "total uses sum() instead of a loop. Same result.",
+  "replace": [
+   [
+    "pricing.py",
+    "    result = 0\n    for line in lines:\n        result += line_cents(line)\n    return result",
+    "    return sum(line_cents(line) for line in lines)"
+   ]
+  ]
+ },
+ {
+  "id": "harmless-round-up",
+  "harmless": true,
+  "cause": "delivery.py::parcel_count",
+  "symptoms": [],
+  "keywords": [],
+  "what": "parcel_count rounds up with one expression instead of divmod. Same result.",
+  "replace": [
+   [
+    "delivery.py",
+    "    full, rest = divmod(units, per_parcel)\n    return full + (1 if rest else 0)",
+    "    return (units + per_parcel - 1) // per_parcel"
+   ]
+  ]
+ }
+]
