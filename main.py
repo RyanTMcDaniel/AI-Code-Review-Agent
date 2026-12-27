@@ -24,6 +24,7 @@ from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"),
             override=False)
 
+import incremental  # noqa: E402
 from agent import run_agent  # noqa: E402  (must follow load_dotenv)
 from report import save_report  # noqa: E402
 
@@ -50,14 +51,26 @@ def main():
     parser.add_argument("--stats-json", action="store_true",
                         help="Print one JSON stats object to stdout as the last "
                              "line of output. Off by default; normal usage is unchanged.")
+    parser.add_argument("--incremental", action="store_true",
+                        help="Review only functions that changed since the last "
+                             "--incremental run, and the functions that call them. "
+                             "The first run reviews everything.")
+    parser.add_argument("--reset", action="store_true",
+                        help="With --incremental: forget saved results and review "
+                             "everything again")
     args = parser.parse_args()
+    if args.reset and not args.incremental:
+        parser.error("--reset only makes sense with --incremental")
 
     output_path = args.output or default_output_path()
 
     t0 = time.perf_counter()
     print(f'Starting review of {args.repo}...')
 
-    result, stats = run_agent(args.repo)
+    if args.incremental:
+        result, stats = incremental.review(args.repo, reset=args.reset)
+    else:
+        result, stats = run_agent(args.repo)
     save_report(result, output_path)
 
     if args.stats_json:

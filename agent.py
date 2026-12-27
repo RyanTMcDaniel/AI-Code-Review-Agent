@@ -133,15 +133,19 @@ def _parse_tool_arguments(raw):
     return args, None
 
 
-def run_agent(repo_path):
-    """Run one review. Returns (review_text, stats)."""
+def run_agent(repo_path, request=None):
+    """Run one review. Returns (review_text, stats).
+
+    request replaces the default "review this repository" message. incremental.py
+    uses it to limit a review to some functions.
+    """
     try:
-        return _review(repo_path)
+        return _review(repo_path, request)
     finally:
         close_sandbox()  # stop the review's parked sandbox containers
 
 
-def _review(repo_path):
+def _review(repo_path, request):
     stats = new_stats()
     t0 = time.perf_counter()
     set_repo_root(repo_path)
@@ -151,7 +155,8 @@ def _review(repo_path):
     # as a separate `system=` kwarg.
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": f"Please review the code in this repository: {repo_path}"},
+        {"role": "user", "content": request
+         or f"Please review the code in this repository: {repo_path}"},
     ]
 
     iteration = 0
