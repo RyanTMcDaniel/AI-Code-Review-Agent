@@ -10,6 +10,7 @@ Build the image first: docker build -t code-reviewer-sandbox:latest docker/
 
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -90,6 +91,22 @@ def test_infinite_loop_is_killed_and_container_destroyed(attack):
     assert r.timed_out
     assert elapsed < limits.timeout_s + 15, f"kill path took {elapsed:.1f}s"
     # The container must be gone, not left spinning behind a dead CLI client.
+    assert not runner.container_exists(r.container)
+
+
+def test_output_flood_is_capped_and_container_destroyed(attack):
+    # In a thread, because the bug this guards against was a call that never
+    # returned: the test has to fail then, not hang the suite.
+    results = []
+    limits = Limits(timeout_s=3)  # short, so a missing cap cannot eat all host memory
+    t = threading.Thread(target=lambda: results.append(attack("output_flood", limits)),
+                         daemon=True)
+    t.start()
+    t.join(timeout=20)
+    assert results, "sandbox call still running after 20s"
+    r = results[0]
+    assert r.output_capped and not r.timed_out
+    assert len(r.stdout) <= runner.MAX_OUTPUT_BYTES
     assert not runner.container_exists(r.container)
 
 

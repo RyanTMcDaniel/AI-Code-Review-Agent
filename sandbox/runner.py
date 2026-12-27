@@ -29,10 +29,18 @@ One container per call, `--rm`, uniquely named. Never reused (CLAUDE.md
 rule 7): a container that ran hostile code may have left processes, files
 in tmpfs, or poisoned caches behind.
 
-The kill path is the subtle part. subprocess.run(timeout=...) kills the
-`docker` CLI client, NOT the container -- the container is a child of the
-Docker daemon, not of us. So on timeout we `docker kill` it by name, which is
-why every container gets a name we generated.
+The kill path is the subtle part. Killing the `docker` CLI client does NOT
+kill the container -- the container is a child of the Docker daemon, not of
+us. So on timeout we `docker kill` it by name, which is why every container
+gets a name we generated.
+
+The order matters too: client first, container second. If the container is
+printing nonstop and nobody is reading, the client's output pipe is full, and
+`docker kill` blocks behind it. Killing the client frees the pipe. collect()
+is the one place that does this, for cold and warm containers alike.
+
+Limits cap what a container can USE. MAX_OUTPUT_BYTES caps what it can SEND
+BACK, because its output is stored in this process, outside every cgroup.
 """
 
 from __future__ import annotations
@@ -40,6 +48,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 import uuid
 from dataclasses import dataclass
 
@@ -47,6 +56,9 @@ IMAGE = os.environ.get("SANDBOX_IMAGE", "code-reviewer-sandbox:latest")
 
 # Inside the container the reviewed repo is always mounted here, read-only.
 REPO_MOUNT = "/repo"
+
+# Per stream (stdout and stderr each). A command that goes over is killed.
+MAX_OUTPUT_BYTES = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -65,6 +77,7 @@ class Result:
     exit_code: int | None
     timed_out: bool
     container: str
+    output_capped: bool = False
 
     @property
     def oom_or_killed(self) -> bool:
@@ -161,13 +174,53 @@ def run(cmd: list[str], repo_root: str, workdir: str = REPO_MOUNT,
                                  "untrusted code on the host")
     name = f"cr-sbx-{uuid.uuid4().hex[:12]}"
     argv = docker_argv(name, os.path.realpath(repo_root), cmd, workdir, limits, image)
+    p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, bufsize=0, env=_client_env())
+    return collect(p, name, limits.timeout_s)
+
+
+def collect(p: subprocess.Popen, name: str, timeout_s: float) -> Result:
+    """Wait for a `docker run` client, bounded in both time and output.
+
+    One thread per stream keeps the pipes drained while this thread waits on
+    the clock. A stream that passes MAX_OUTPUT_BYTES kills the client, which
+    ends the wait early. exit_code is None whenever we did the killing.
+    """
+    capped = threading.Event()
+    buffers = (bytearray(), bytearray())
+
+    def drain(stream, buf):
+        while chunk := stream.read(65536):
+            room = MAX_OUTPUT_BYTES - len(buf)
+            buf += chunk[:room]
+            if len(chunk) > room:
+                capped.set()
+                p.kill()
+                return
+
+    readers = [threading.Thread(target=drain, args=pair, daemon=True)
+               for pair in zip((p.stdout, p.stderr), buffers)]
+    for t in readers:
+        t.start()
+
+    timed_out = False
     try:
-        p = subprocess.run(argv, capture_output=True, text=True,
-                           timeout=limits.timeout_s, env=_client_env())
-        return Result(p.stdout, p.stderr, p.returncode, False, name)
-    except subprocess.TimeoutExpired as e:
+        p.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        p.kill()  # client first, see the module docstring
+        p.wait()
+    for t in readers:
+        t.join()
+    p.stdout.close()
+    p.stderr.close()
+
+    killed = timed_out or capped.is_set()
+    if killed:
         _force_kill(name)
-        return Result(_txt(e.stdout), _txt(e.stderr), None, True, name)
+    out, err = (b.decode(errors="replace") for b in buffers)
+    return Result(out, err, None if killed else p.returncode, timed_out, name,
+                  output_capped=capped.is_set())
 
 
 def container_exists(name: str) -> bool:
@@ -190,9 +243,3 @@ def _client_env() -> dict[str, str]:
     """
     return {k: v for k, v in os.environ.items()
             if not k.endswith("_API_KEY")}
-
-
-def _txt(b) -> str:
-    if b is None:
-        return ""
-    return b.decode(errors="replace") if isinstance(b, bytes) else b

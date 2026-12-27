@@ -34,7 +34,7 @@ import uuid
 
 from sandbox.runner import (
     IMAGE, REPO_MOUNT, Limits, Result, SandboxUnavailable, _client_env,
-    _force_kill, _txt, docker_argv, docker_available,
+    _force_kill, collect, docker_argv, docker_available,
 )
 
 READY = b"CR-SBX-READY\n"
@@ -97,16 +97,12 @@ class WarmPool:
             raise SandboxUnavailable(f"warm container failed to start: {item}")
         timeout = self.limits.timeout_s if timeout_s is None else timeout_s
         job = json.dumps({"argv": cmd, "cwd": workdir}).encode() + b"\n"
-        p = item.proc
         try:
-            out, err = p.communicate(input=job, timeout=timeout)
-            return Result(_txt(out), _txt(err), p.returncode, False, item.name)
-        except subprocess.TimeoutExpired:
-            # As in runner.run: killing the CLI client does not kill the
-            # container, so kill it by name.
-            _force_kill(item.name)
-            out, err = p.communicate()
-            return Result(_txt(out), _txt(err), None, True, item.name)
+            item.proc.stdin.write(job)
+            item.proc.stdin.close()
+        except BrokenPipeError:
+            pass  # container died while parked; collect() reports its exit code
+        return collect(item.proc, item.name, timeout)
 
     def ready_count(self) -> int:
         """Containers parked right now (approximate; for benchmarks)."""

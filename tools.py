@@ -157,6 +157,20 @@ def close_sandbox():
         _pool = None
 
 
+# What the model sees of one stream. The sandbox stops a flood at 1 MB, but even
+# that is far too many tokens for one tool result. Both ends are kept: a script
+# fails at the end, and pytest prints its summary there.
+MODEL_OUTPUT_CHARS = 20_000
+
+
+def _clip(text):
+    if len(text) <= MODEL_OUTPUT_CHARS:
+        return text
+    half = MODEL_OUTPUT_CHARS // 2
+    dropped = len(text) - 2 * half
+    return f'{text[:half]}\n...[{dropped} characters dropped]...\n{text[-half:]}'
+
+
 def _sandboxed(cmd_for, host_path, timeout_s):
     if _repo_root is None:
         return 'ERROR : no repository root set'
@@ -173,6 +187,9 @@ def _sandboxed(cmd_for, host_path, timeout_s):
         return f'ERROR : sandbox unavailable, code was not executed ({e})'
     if result.timed_out:
         return 'ERROR : Execution time out'
+    if result.output_capped:
+        return ('ERROR : killed for printing too much output. It started with:\n'
+                + (result.stdout or result.stderr)[:500])
     return result
 
 
@@ -187,8 +204,8 @@ def run_file(file_path):
     if isinstance(result, str):
         return result
     return {
-        'stdout': result.stdout,
-        'stderr': result.stderr,
+        'stdout': _clip(result.stdout),
+        'stderr': _clip(result.stderr),
         'exit_code': result.exit_code
     }
 
@@ -202,7 +219,7 @@ def run_tests(file_path):
         file_path, 30)
     if isinstance(result, str):
         return 'ERROR : Tests timed out' if result == 'ERROR : Execution time out' else result
-    return result.stdout + result.stderr
+    return _clip(result.stdout + result.stderr)
 
 
 def dispatch_tool(name, inputs):
