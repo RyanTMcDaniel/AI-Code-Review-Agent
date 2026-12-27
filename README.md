@@ -67,6 +67,7 @@ functions alone, a text search for callers, and the graph.
 ```bash
 python evals/compare.py --scopes    # which functions each one looks at, free
 python evals/compare.py --runs 1    # the reviews themselves, spends API credit
+python evals/compare.py --set click --runs 1    # ten edits to click, 580 functions
 ```
 
 ## Layout
@@ -80,5 +81,5 @@ python evals/compare.py --runs 1    # the reviews themselves, spends API credit
 - `tests/adversarial/`: one malicious fixture per control, with assertions;
   `test_host_tools.py` attacks the host-side tools the way a hijacked model would
 - `evals/`: planted-bug eval (`shopkit`, `run.py`, `grade.py`) and the edit
-  comparison (`depot`, `changes.json`, `compare.py`)
+  comparison (`depot`, `changes_*.json`, `compare.py`)
 - `benchmarks/`: harness and measured CSVs. See `RESULTS.md` for every number.

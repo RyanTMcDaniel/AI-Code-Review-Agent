@@ -47,7 +47,7 @@ This ranks suspects by distance. It does not understand the code.
 
 ## Known limits
 
-- One call away only. If `f` calls `g` calls `h`, an edit to `h` rechecks `g` and not `f`. The `oldest-first` edit in `evals/changes.json` is missed for this reason.
+- One call away only. If `f` calls `g` calls `h`, an edit to `h` rechecks `g` and not `f`. The `oldest-first` edit in `evals/changes_depot.json` is missed for this reason.
 - No edges for shared state. Two functions that use the same global or cache are not connected, and changing a constant does not recheck the functions that use it.
 - Calls made by building a name at run time, such as `getattr(self, "visit_" + kind)()`, are invisible.
 - `self.method()` points at the class it is written in. A subclass may override it.

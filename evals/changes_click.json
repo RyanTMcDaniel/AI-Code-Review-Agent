@@ -1,0 +1,299 @@
+[
+ {
+  "id": "bool-false-not-none",
+  "cause": "src/click/types.py::BoolParamType.str_to_bool",
+  "symptoms": [
+   "src/click/types.py::BoolParamType.convert",
+   "src/click/core.py::Option.value_from_envvar"
+  ],
+  "keywords": [
+   "none",
+   "never fail",
+   "invalid",
+   "unrecogni"
+  ],
+  "what": "str_to_bool now returns False for text it does not know. convert still checks for None to reject it, so '--flag=banana' is silently False.",
+  "replace": [
+   [
+    "src/click/types.py",
+    "        Returns `None` if the value does not match any known boolean state.\n        \"\"\"",
+    "        Returns `False` if the value does not match any known boolean state.\n        \"\"\""
+   ],
+   [
+    "src/click/types.py",
+    "    def str_to_bool(value: str | bool) -> bool | None:",
+    "    def str_to_bool(value: str | bool) -> bool:"
+   ],
+   [
+    "src/click/types.py",
+    "        return BoolParamType.bool_states.get(value.strip().lower())",
+    "        return BoolParamType.bool_states.get(value.strip().lower(), False)"
+   ]
+  ]
+ },
+ {
+  "id": "join-options-order",
+  "cause": "src/click/formatting.py::join_options",
+  "symptoms": [
+   "src/click/core.py::Option.get_help_record"
+  ],
+  "keywords": [
+   "order",
+   "swap",
+   "unpack",
+   "typeerror",
+   "tuple"
+  ],
+  "what": "join_options now returns the flag first. get_help_record unpacks the text first, so printing help for an option crashes.",
+  "replace": [
+   [
+    "src/click/formatting.py",
+    "def join_options(options: cabc.Iterable[str]) -> tuple[str, bool]:",
+    "def join_options(options: cabc.Iterable[str]) -> tuple[bool, str]:"
+   ],
+   [
+    "src/click/formatting.py",
+    "    way and returns them in the form ``(formatted_string,\n    any_prefix_is_slash)`` where the second item in the tuple is a flag that\n    indicates if any of the option prefixes was a slash.",
+    "    way and returns them in the form ``(any_prefix_is_slash,\n    formatted_string)`` where the first item in the tuple is a flag that\n    indicates if any of the option prefixes was a slash."
+   ],
+   [
+    "src/click/formatting.py",
+    "    return \", \".join(x[1] for x in rv), any_prefix_is_slash",
+    "    return any_prefix_is_slash, \", \".join(x[1] for x in rv)"
+   ]
+  ]
+ },
+ {
+  "id": "stream-flag-flipped",
+  "cause": "src/click/_compat.py::open_stream",
+  "symptoms": [
+   "src/click/utils.py::open_file",
+   "src/click/utils.py::_LazyFile.open",
+   "src/click/utils.py::_LazyFile.__init__",
+   "src/click/types.py::File.convert"
+  ],
+  "keywords": [
+   "should_close",
+   "invert",
+   "standard stream",
+   "stdin",
+   "stdout"
+  ],
+  "what": "The second value from open_stream now says whether this is a standard stream. Every caller still reads it as 'should close', so stdout gets closed and real files do not.",
+  "replace": [
+   [
+    "src/click/_compat.py",
+    "    atomic: bool = False,\n) -> tuple[t.IO[t.Any], bool]:\n    binary",
+    "    atomic: bool = False,\n) -> tuple[t.IO[t.Any], bool]:\n    \"\"\"Open a file, or a standard stream for ``-``. Returns the stream and\n    whether it is a standard stream.\n    \"\"\"\n    binary"
+   ],
+   [
+    "src/click/_compat.py",
+    "return get_binary_stdout(), False",
+    "return get_binary_stdout(), True"
+   ],
+   [
+    "src/click/_compat.py",
+    "return get_text_stdout(encoding=encoding, errors=errors), False",
+    "return get_text_stdout(encoding=encoding, errors=errors), True"
+   ],
+   [
+    "src/click/_compat.py",
+    "return get_binary_stdin(), False",
+    "return get_binary_stdin(), True"
+   ],
+   [
+    "src/click/_compat.py",
+    "return get_text_stdin(encoding=encoding, errors=errors), False",
+    "return get_text_stdin(encoding=encoding, errors=errors), True"
+   ],
+   [
+    "src/click/_compat.py",
+    "return _wrap_io_open(filename, mode, encoding, errors), True",
+    "return _wrap_io_open(filename, mode, encoding, errors), False"
+   ],
+   [
+    "src/click/_compat.py",
+    "return t.cast(t.IO[t.Any], af), True",
+    "return t.cast(t.IO[t.Any], af), False"
+   ]
+  ]
+ },
+ {
+  "id": "source-as-text",
+  "cause": "src/click/core.py::Context.get_parameter_source",
+  "symptoms": [
+   "src/click/shell_completion.py::_is_incomplete_argument",
+   "src/click/core.py::Command.shell_complete",
+   "src/click/core.py::Parameter.handle_parse_result"
+  ],
+  "keywords": [
+   "enum",
+   "string",
+   "str ",
+   "identity",
+   "parametersource"
+  ],
+  "what": "get_parameter_source now returns the name as text. _is_incomplete_argument compares it to an enum member, which never matches, so a filled argument is completed again.",
+  "replace": [
+   [
+    "src/click/core.py",
+    "    def get_parameter_source(self, name: str) -> ParameterSource | None:\n        \"\"\"Get the source of a parameter.",
+    "    def get_parameter_source(self, name: str) -> str | None:\n        \"\"\"Get the source of a parameter, as text such as ``\"COMMANDLINE\"``."
+   ],
+   [
+    "src/click/core.py",
+    "will be :attr:`~click.core.ParameterSource.DEFAULT` only if the",
+    "will be ``\"DEFAULT\"`` only if the"
+   ],
+   [
+    "src/click/core.py",
+    "        return self._parameter_source.get(name)\n",
+    "        source = self._parameter_source.get(name)\n        return None if source is None else source.name\n"
+   ]
+  ]
+ },
+ {
+  "id": "short-help-counts-words",
+  "cause": "src/click/utils.py::_make_default_short_help",
+  "symptoms": [
+   "src/click/core.py::Command.get_short_help_str",
+   "src/click/core.py::Group.format_commands"
+  ],
+  "keywords": [
+   "word",
+   "character",
+   "width",
+   "limit"
+  ],
+  "what": "The limit is now a number of words. get_short_help_str still passes a width in characters, so long help is no longer shortened to fit.",
+  "replace": [
+   [
+    "src/click/utils.py",
+    "    \"\"\"Returns a condensed version of help string.\n",
+    "    \"\"\"Returns a condensed version of help string, at most ``max_length``\n    words long.\n"
+   ],
+   [
+    "src/click/utils.py",
+    "        total_length += len(word) + (i > 0)\n",
+    "        total_length += 1\n"
+   ],
+   [
+    "src/click/utils.py",
+    "    # Account for the length of the suffix.\n    total_length += len(\"...\")\n\n    # remove words until the length is short enough\n    while i > 0:\n        total_length -= len(words[i]) + (i > 0)\n\n        if total_length <= max_length:\n            break\n\n        i -= 1\n\n    return \" \".join(words[:i]) + \"...\"",
+    "    return \" \".join(words[:max_length]) + \"...\""
+   ]
+  ]
+ },
+ {
+  "id": "filename-comes-quoted",
+  "cause": "src/click/utils.py::format_filename",
+  "symptoms": [
+   "src/click/types.py::File.convert",
+   "src/click/types.py::Path.convert",
+   "src/click/exceptions.py::FileError.__init__",
+   "src/click/exceptions.py::FileError.format_message",
+   "src/click/utils.py::_LazyFile.__repr__"
+  ],
+  "keywords": [
+   "quot"
+  ],
+  "what": "format_filename now adds quotes. Its callers already put quotes around it, so error messages show them twice.",
+  "replace": [
+   [
+    "src/click/utils.py",
+    "    \"\"\"Format a filename as a string for display. Ensures the filename can be\n    displayed by",
+    "    \"\"\"Format a filename as a quoted string for display. Ensures the filename can be\n    displayed by"
+   ],
+   [
+    "src/click/utils.py",
+    "            \"utf-8\", \"replace\"\n        )\n\n    return filename\n",
+    "            \"utf-8\", \"replace\"\n        )\n\n    return f\"'{filename}'\"\n"
+   ]
+  ]
+ },
+ {
+  "id": "empty-envvar-kept",
+  "cause": "src/click/core.py::Parameter.resolve_envvar_value",
+  "symptoms": [
+   "src/click/core.py::Option.resolve_envvar_value",
+   "src/click/core.py::Option.value_from_envvar",
+   "src/click/core.py::Parameter.value_from_envvar"
+  ],
+  "keywords": [
+   "empty"
+  ],
+  "what": "An environment variable set to nothing now comes back as '' instead of None. The callers treat only None as unset, so an int option fails on it and the automatic variable is never tried.",
+  "replace": [
+   [
+    "src/click/core.py",
+    "        - the environment variable is not found in the environment,\n        - the variable is found in the environment but its value is empty (i.e. the\n          environment variable is present but has an empty string).\n\n        If :attr:`envvar` is setup with multiple environment variables,\n        then only the first non-empty value is returned.\n",
+    "        - the environment variable is not found in the environment.\n\n        A variable that is present but empty is returned as an empty string.\n\n        If :attr:`envvar` is setup with multiple environment variables,\n        then the value of the first one that is present is returned.\n"
+   ],
+   [
+    "src/click/core.py",
+    "            rv = os.environ.get(self.envvar)\n\n            if rv:\n                return rv\n",
+    "            rv = os.environ.get(self.envvar)\n\n            if rv is not None:\n                return rv\n"
+   ],
+   [
+    "src/click/core.py",
+    "                # Return the first non-empty value of the list of environment variables.\n                if rv:\n",
+    "                # Return the first value found in the list of environment variables.\n                if rv is not None:\n"
+   ]
+  ]
+ },
+ {
+  "id": "resolve-returns-none",
+  "cause": "src/click/core.py::Group.resolve_command",
+  "symptoms": [
+   "src/click/shell_completion.py::_resolve_context"
+  ],
+  "keywords": [
+   "none",
+   "unpack",
+   "typeerror"
+  ],
+  "what": "resolve_command now returns None, not three values, for an unknown command during completion. _resolve_context still unpacks three, so completing after a mistyped command crashes.",
+  "replace": [
+   [
+    "src/click/core.py",
+    "    ) -> tuple[str | None, Command | None, list[str]]:\n        cmd_name = make_str(args[0])\n",
+    "    ) -> tuple[str, Command, list[str]] | None:\n        \"\"\"Find the subcommand to run. Returns its name, the command and the\n        remaining arguments, or ``None`` if there is no such command and\n        ``ctx.resilient_parsing`` is set.\n        \"\"\"\n        cmd_name = make_str(args[0])\n"
+   ],
+   [
+    "src/click/core.py",
+    "        if cmd is None and not ctx.resilient_parsing:\n            if _split_opt(cmd_name)[0]:\n                self.parse_args(ctx, args)\n            raise NoSuchCommand(cmd_name, possibilities=self.commands, ctx=ctx)\n        return cmd_name if cmd else None, cmd, args[1:]",
+    "        if cmd is None:\n            if ctx.resilient_parsing:\n                return None\n            if _split_opt(cmd_name)[0]:\n                self.parse_args(ctx, args)\n            raise NoSuchCommand(cmd_name, possibilities=self.commands, ctx=ctx)\n        return cmd_name, cmd, args[1:]"
+   ]
+  ]
+ },
+ {
+  "id": "harmless-sort-key",
+  "harmless": true,
+  "cause": "src/click/core.py::iter_params_for_processing",
+  "symptoms": [],
+  "keywords": [],
+  "what": "The sort key looks positions up in a dict instead of calling index(). Same order.",
+  "replace": [
+   [
+    "src/click/core.py",
+    "    def sort_key(item: Parameter) -> tuple[bool, float]:\n        try:\n            idx: float = invocation_order.index(item)\n        except ValueError:\n            idx = float(\"inf\")\n\n        return not item.is_eager, idx\n",
+    "    positions: dict[Parameter, int] = {}\n\n    for position, param in enumerate(invocation_order):\n        positions.setdefault(param, position)\n\n    def sort_key(item: Parameter) -> tuple[bool, float]:\n        return not item.is_eager, positions.get(item, float(\"inf\"))\n"
+   ]
+  ]
+ },
+ {
+  "id": "harmless-split-opt",
+  "harmless": true,
+  "cause": "src/click/parser.py::_split_opt",
+  "symptoms": [],
+  "keywords": [],
+  "what": "_split_opt works out the prefix length first. Same result.",
+  "replace": [
+   [
+    "src/click/parser.py",
+    "    if opt[1:2] == first:\n        return opt[:2], opt[2:]\n    return first, opt[1:]",
+    "    size = 2 if opt[1:2] == first else 1\n    return opt[:size], opt[size:]"
+   ]
+  ]
+ }
+]

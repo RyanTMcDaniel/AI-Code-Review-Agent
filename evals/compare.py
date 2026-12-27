@@ -2,6 +2,7 @@
 
     python evals/compare.py --scopes            # no model: what each version looks at
     python evals/compare.py --runs 1            # reviews every edit with every version
+    python evals/compare.py --set click ...     # the same on a real library, 580 functions
 
 full    the whole repo, as main.py does without --incremental
 edited  only the functions whose code changed
@@ -73,43 +74,49 @@ def scope(version, repo, before, graph, calls_only=False):
     return rerun.stale(now, saved)
 
 
-def show_scopes():
-    before = build.build(changes.DEPOT)
-    size = len([n for n in before["nodes"] if not n.startswith("tests/")])
-    print(f"depot has {size} functions and files, not counting tests.")
-    print("Functions each version looks at, and whether the one that breaks is among them:\n")
-    print(f"{'edit':<22}" + "".join(f"{v:>14}" for v in VERSIONS[1:]))
+def unedited(which):
+    with tempfile.TemporaryDirectory() as tmp:
+        changes.copy_repo(which, Path(tmp) / which)
+        return build.build(Path(tmp) / which)
+
+
+def show_scopes(which):
+    before = unedited(which)
+    size = len([n for n in before["nodes"] if not build.is_test(n.split("::")[0])])
+    print(f"{which} has {size} functions and files, not counting tests.")
+    print("Functions each version looks at, and whether one that breaks is among them:\n")
+    print(f"{'edit':<25}" + "".join(f"{v:>14}" for v in VERSIONS[1:]))
     totals = {v: [0, 0] for v in VERSIONS[1:]}
-    for change in changes.CHANGES:
-        row = f"{change['id']:<22}"
+    for change in changes.load(which):
+        row = f"{change['id']:<25}"
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "depot"
-            changes.copy_depot(repo)
+            repo = Path(tmp) / which
+            changes.copy_repo(which, repo)
             changes.apply(change, repo)
             graph = build.build(repo)
             for version in VERSIONS[1:]:
                 asked = scope(version, repo, before, graph)
-                seen = set(change["symptoms"]) <= asked.keys()
+                seen = bool(set(change["symptoms"]) & asked.keys())
                 totals[version][0] += len(asked)
                 totals[version][1] += seen and not change.get("harmless")
                 mark = "" if change.get("harmless") else " yes" if seen else "  no"
                 row += f"{str(len(asked)) + mark:>14}"
         print(row)
-    print(f"{'all':<22}" + "".join(f"{f'{n}, {hit} of 8':>14}" for n, hit in totals.values()))
+    print(f"{'all':<25}" + "".join(f"{f'{n}, {hit} of 8':>14}" for n, hit in totals.values()))
 
 
-def show_traces():
+def show_traces(which):
     """Trace each symptom back while both harmless edits are in the repo as decoys."""
-    before = rerun.records(build.build(changes.DEPOT))
-    harmless = [c for c in changes.CHANGES if c.get("harmless")]
+    before = rerun.records(unedited(which))
+    harmless = [c for c in changes.load(which) if c.get("harmless")]
     print("\nTracing from the function that breaks, with the harmless edits also applied:\n")
     right = total = 0
-    for change in changes.CHANGES:
+    for change in changes.load(which):
         if change.get("harmless"):
             continue
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "depot"
-            changes.copy_depot(repo)
+            repo = Path(tmp) / which
+            changes.copy_repo(which, repo)
             changes.apply(change, repo)
             for decoy in harmless:
                 if decoy["cause"] != change["cause"]:
@@ -121,23 +128,23 @@ def show_traces():
             place = found.index(change["cause"]) + 1 if change["cause"] in found else None
             total += 1
             right += place == 1
-            print(f"{change['id']:<22}{symptom:<36}real cause ranked "
+            print(f"{change['id']:<25}{symptom:<52}real cause ranked "
                   f"{place or 'nowhere'} of {len(edited)} changes")
     print(f"\nReal cause ranked first: {right} of {total}")
 
 
 def one(job):
     """Review one edit with one version, in a process of its own."""
-    version, change_id, run, out = job
+    which, version, change_id, run, out = job
     from dotenv import load_dotenv
     load_dotenv(HERE.parent / ".env", override=False)
     import agent
 
-    change = next(c for c in changes.CHANGES if c["id"] == change_id)
-    before = build.build(changes.DEPOT)
+    change = next(c for c in changes.load(which) if c["id"] == change_id)
+    before = unedited(which)
     with tempfile.TemporaryDirectory() as tmp:
-        repo = os.path.realpath(os.path.join(tmp, "depot"))
-        changes.copy_depot(repo)
+        repo = os.path.realpath(os.path.join(tmp, which))
+        changes.copy_repo(which, repo)
         changes.apply(change, repo)
         graph = build.build(repo)
         asked = scope(version, repo, before, graph)
@@ -148,7 +155,7 @@ def one(job):
     found, others = changes.grade(review, change, graph["nodes"])
     name = f"{change_id}.{version}.{run}"
     (Path(out) / f"{name}.md").write_text(review)
-    row = {"version": version, "change": change_id, "run": run,
+    row = {"set": which, "version": version, "change": change_id, "run": run,
            "harmless": bool(change.get("harmless")), "found": found, "other_bugs": len(others),
            "functions": len(asked) if asked is not None else len(graph["nodes"]),
            "usable": incremental.usable(review, stats), "seconds": stats["agent_wall_s"],
@@ -182,14 +189,15 @@ def summarize(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--scopes", action="store_true", help="no model, no cost")
+    parser.add_argument("--set", choices=changes.SETS, default="depot")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--versions", nargs="+", choices=VERSIONS, default=VERSIONS)
     parser.add_argument("--parallel", type=int, default=3)
     parser.add_argument("--regrade", metavar="DIR", help="summarize saved results again")
     args = parser.parse_args()
     if args.scopes:
-        show_scopes()
-        show_traces()
+        show_scopes(args.set)
+        show_traces(args.set)
         return
     if args.regrade:
         summarize([json.loads(p.read_text()) for p in sorted(Path(args.regrade).glob("*.json"))])
@@ -198,10 +206,11 @@ def main():
     if not sandbox.docker_available():
         sys.exit("Docker is not running. Start it first, or run_file and run_tests will fail.")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    out = HERE / "results" / f"compare-{stamp}"
+    out = HERE / "results" / f"compare-{args.set}-{stamp}"
     out.mkdir(parents=True)
-    jobs = [(v, c["id"], run, str(out)) for run in range(1, args.runs + 1)
-            for c in changes.CHANGES for v in args.versions]
+    which = args.set
+    jobs = [(which, v, c["id"], run, str(out)) for run in range(1, args.runs + 1)
+            for c in changes.load(which) for v in args.versions]
     rows = []
     with ProcessPoolExecutor(args.parallel) as pool:
         for row in pool.map(one, jobs):
