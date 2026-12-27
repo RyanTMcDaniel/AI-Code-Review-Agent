@@ -518,6 +518,9 @@ to choose from, and the cause is never more than two calls away.
 
 One run per edit on one small repo. Small differences here are noise.
 
+These 8 of 8 grades come from the script and were not read by hand. On click, below,
+the script was too generous in 5 of the 53 reviews it graded "found".
+
 ### The same comparison on click
 
 **Date:** 2026-12-27 · **Data:** `benchmarks/graph_compare_click.csv` ·
