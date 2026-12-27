@@ -71,7 +71,7 @@ def main():
         result, stats = incremental.review(args.repo, reset=args.reset)
     else:
         result, stats = run_agent(args.repo)
-    save_report(result, output_path)
+    save_report(result, output_path, stats["error"])
 
     if args.stats_json:
         stats["repo"] = args.repo
@@ -81,6 +81,11 @@ def main():
         # final top-level JSON object on stdout.
         sys.stdout.flush()
         print(json.dumps(stats))
+
+    if stats["error"]:
+        # Without this, a run that produced nothing exits 0 and looks fine.
+        sys.stdout.flush()
+        sys.exit(f"Review failed: {stats['error']}")
 
 
 if __name__ == '__main__':

@@ -85,6 +85,7 @@ def new_stats():
         "tool_arg_parse_errors": 0,
         "iterations": 0,
         "finish_reason": None,
+        "error": None,  # why there is no finished review, if there is none
         "max_iterations_hit": False,
         "findings_count": 0,
         "agent_wall_s": 0.0,
@@ -161,7 +162,14 @@ def _review(repo_path, request):
 
     iteration = 0
 
-    def finish(text):
+    def finish(content):
+        """End the run. stats["error"] says so if this is not a finished review."""
+        text = content or ""
+        if not text.strip():
+            stats["error"] = "the model returned no review"
+            text = f"ERROR : {stats['error']}"
+        elif stats["finish_reason"] not in (None, "stop"):
+            stats["error"] = f"the review was cut off (finish_reason={stats['finish_reason']})"
         stats["findings_count"] = count_findings(text)
         stats["agent_wall_s"] = round(time.perf_counter() - t0, 3)
         return text, stats
@@ -204,7 +212,7 @@ def _review(repo_path, request):
         messages.append(assistant_msg)
 
         if not tool_calls:
-            return finish(message.content or "ERROR : model returned no content")
+            return finish(message.content)
 
         # One message per tool result, role="tool", tool_call_id matching the
         # call it answers. Anthropic used a single user turn holding a list of
@@ -232,6 +240,10 @@ def _review(repo_path, request):
                 except TypeError as e:
                     # wrong/missing keys for the tool's signature
                     result = f"ERROR : bad arguments for tool '{name}': {e}"
+                except Exception as e:
+                    # An unreadable file or an odd argument is the model's
+                    # problem to work around. It must not end the review.
+                    result = f"ERROR : tool '{name}' failed: {type(e).__name__}: {e}"
 
             messages.append({
                 "role": "tool",
@@ -260,4 +272,4 @@ def _review(repo_path, request):
     _accumulate_usage(stats, response)
     choice = response.choices[0]
     stats["finish_reason"] = choice.finish_reason
-    return finish(choice.message.content or 'ERROR : Max iterations reached')
+    return finish(choice.message.content)
