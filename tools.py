@@ -120,19 +120,24 @@ def search_pattern(pattern, path, extensions=None):
     # argv list, -I so the child ignores PYTHON* env and the cwd on sys.path.
     try:
         p = subprocess.run([sys.executable, '-I', SEARCH_WORKER],
-                           input=json.dumps({'pattern': pattern, 'files': files}),
+                           input=json.dumps({'pattern': pattern, 'files': files,
+                                             'max_chars': MODEL_OUTPUT_CHARS}),
                            capture_output=True, text=True, timeout=SEARCH_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return (f'ERROR : search timed out after {SEARCH_TIMEOUT_S}s; the pattern '
                 'may backtrack catastrophically, try a simpler one')
     if p.returncode != 0:
         return f'ERROR : search failed ({p.stderr.strip()[-200:]})'
-    results = json.loads(p.stdout)
+    found = json.loads(p.stdout)
+    results, total = found['matches'], found['total']
 
-    if len(results) == 0:
+    if total == 0:
         return 'No matches found'
-    else:
-        return results
+    if len(results) < total:
+        # Say what is missing, or the model takes the first part for all of it.
+        results.append({'note': f'showing the first {len(results)} of {total} matches; narrow '
+                                'the pattern, path or extensions to see the rest'})
+    return results
 
 # Untrusted code never runs on the host. run_file and run_tests execute inside
 # a fresh locked-down container per call (sandbox/runner.py); if Docker is not
@@ -168,9 +173,10 @@ def close_sandbox():
         _pool = None
 
 
-# What the model sees of one stream. The sandbox stops a flood at 1 MB, but even
-# that is far too many tokens for one tool result. Both ends are kept: a script
-# fails at the end, and pytest prints its summary there.
+# What the model sees of one stream, or of one search. The sandbox stops a flood
+# at 1 MB, but even that is far too many tokens for one tool result. Both ends
+# of a stream are kept: a script fails at the end, and pytest prints its summary
+# there.
 MODEL_OUTPUT_CHARS = 20_000
 
 
@@ -304,7 +310,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "search_pattern",
-            "description": "Searches for a regex pattern across all files in a directory. Use to find specific functions, variables, or suspicious patterns across the whole codebase.",
+            "description": "Searches for a regex pattern across all files in a directory. A broad search returns only the first matches and says how many there were. Use to find specific functions, variables, or suspicious patterns across the whole codebase.",
             "parameters": {
                 "type": "object",
                 "properties": {
